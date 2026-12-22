@@ -294,7 +294,7 @@ fn browse_command(cmd : String) -> @arg.Command {
     ],
     groups=[
       @arg.ArgGroup("section", args=[
-        "actions", "projects", "releases", "settings", "wiki", "commit", "target",
+        "actions", "projects", "releases", "settings", "wiki", "commit", "branch",
       ]),
     ],
   )

@@ -9,7 +9,7 @@ pub(all) enum Outcome {
 pub fn alias_name(argv : ArrayView[String]) -> String? {
   guard argv is [first, ..] &&
     !first.has_prefix("-") &&
-    !commands.contains(first) &&
+    !commands.contains(command_names(argv)[0]) &&
     first != "help" else {
     return None
   }
@@ -45,16 +45,18 @@ fn expand_alias(
 pub fn parse(
   argv : ArrayView[String],
   aliases~ : Map[String, String],
+  full_help~ : Bool = false,
 ) -> Outcome raise {
   if argv is (["help", name] | [name, "--help"]) && topic(name) is Some(text) {
     return Display(text)
   }
-  let args = if alias_name(argv) is Some(name) &&
+  let expanded = if alias_name(argv) is Some(name) &&
     aliases.get(name) is Some(expansion) {
     expand_alias(expansion, argv[1:])[:]
   } else {
     argv
   }
+  let args = command_names(expanded)
   if args is ([] | ["help"] | ["-h"] | ["--help"]) {
     return Display(root_help(aliases))
   }
@@ -74,6 +76,9 @@ pub fn parse(
       | "read-dir",
       ..,
     ]
+    | ["codespace", _, ..]
+    | ["attestation", "download" | "verify", ..]
+    | ["agent-task", "create" | "view", ..]
     | ["project", "link" | "unlink", ..]
     | ["search", "prs" | "issues" | "code" | "commits", ..] => true
     _ =>
@@ -98,8 +103,15 @@ pub fn parse(
     !group.has_prefix("-") &&
     group != "help" &&
     !commands.contains(group) {
+    let available = [
+      for key, entry in commands if !(entry.2 is Hidden) => key
+    ]
+    available.append(aliases.keys().collect())
+    available.sort_by(String::lexical_compare)
     return Invalid(
-      "unknown command \"\{group}\" for \"gh\"\n\n" + root_help(aliases),
+      "unknown command \"\{group}\" for \"gh\"\n\nUsage:  gh <command> <subcommand> [flags]\n\nAvailable commands:\n  " +
+      available.join("\n  ") +
+      "\n\n",
     )
   }
   let command_path = path
@@ -127,10 +139,14 @@ pub fn parse(
           "unknown shorthand flag: '\{flag[1:2]}' in \{flag}"
         }
         let usage = reason.after("\n\nUsage: ").unwrap_or("")
-        let help = command_manual(command_path).unwrap_or(
-          "Usage: " + usage.to_owned() + "\n",
+        return Invalid(
+          flag_error(
+            message,
+            command_path,
+            full_help,
+            fallback="Usage: " + usage.to_owned() + "\n",
+          ),
         )
-        return Invalid(message + "\n\n" + help)
       }
       Invalid(reason + "\n")
     }
@@ -146,12 +162,20 @@ pub fn parse(
       }
       let nested = if resource == "ls" { "list" } else { resource }
       if matches.values.get("limit") is Some([value]) &&
-        (@string.parse_int(value) catch { _ => 0 }) <= 0 {
+        group is ("pr" | "issue") &&
+        action == "list" &&
+        (Some(@string.parse_int(value)) catch { _ => None }) is None {
+        let quoted = Json::string(value).stringify()
         return Invalid(
-          "invalid value for --limit: " +
-          value +
-          "\n\n" +
-          command_manual(group + " " + action).unwrap_or(""),
+          flag_error(
+            "invalid argument " +
+            quoted +
+            " for \"-L, --limit\" flag: strconv.ParseInt: parsing " +
+            quoted +
+            ": invalid syntax",
+            group + " list",
+            full_help,
+          ),
         )
       }
       let command = match commands[group].0 {
@@ -160,7 +184,9 @@ pub fn parse(
         Completion => return Display(completion(matches.values["shell"][0]))
         Execute(command) => command
       }
-      let repository = if ticket_url(matches, command) is Some((slug, number)) {
+      let repository = if command is (Codespace | Attestation) {
+        None
+      } else if ticket_url(matches, command) is Some((slug, number)) {
         matches.values["number"] = [number]
         Some(slug)
       } else if matches.values.get("repository") is Some(names) {
@@ -168,7 +194,7 @@ pub fn parse(
       } else {
         matches.values.get("repo").bind(v => v.last())
       }
-      Execute({ command, action, nested, matches, repository, })
+      Arguments::{ command, action, nested, matches, repository, full_help, }.outcome()
     }
   }
 }
@@ -217,4 +243,85 @@ fn boolean_assignments(
     }
   }
   (tokens, values)
+}
+
+///|
+fn flag_error(
+  message : String,
+  path : String,
+  full_help : Bool,
+  fallback~ : String = "",
+) -> String {
+  if full_help && command_manual(path) is Some(manual) {
+    return message + "\n\n" + manual
+  }
+  match path {
+    "api" => usage_text(message, "api <endpoint>", api_options)
+    "pr list" | "pr ls" => usage_text(message, "pr list", ticket_options(true))
+    "issue list" | "issue ls" =>
+      usage_text(message, "issue list", ticket_options(false))
+    _ => message + "\n\n" + fallback
+  }
+}
+
+///|
+fn usage_error(
+  message : String,
+  path : String,
+  spec : Array[OptionSpec],
+) -> Outcome {
+  Invalid(usage_text(message, path, spec))
+}
+
+///|
+fn usage_text(
+  message : String,
+  path : String,
+  spec : Array[OptionSpec],
+) -> String {
+  message +
+  "\n\nUsage:  gh " +
+  path +
+  " [flags]\n\nFlags:\n" +
+  option_help(spec) +
+  "\n  \n"
+}
+
+///|
+fn command_names(argv : ArrayView[String]) -> ArrayView[String] {
+  let start = if argv is ["help", ..] { 1 } else { 0 }
+  guard argv.get(start) is Some(name) else { return argv }
+  let canonical = match name {
+    "cs" => "codespace"
+    "agent-tasks" | "agent" | "agents" => "agent-task"
+    "skills" => "skill"
+    "at" => "attestation"
+    "ext" | "extensions" => "extension"
+    _ => name
+  }
+  let sub = argv.get(start + 1)
+  let verb = match (canonical, sub) {
+    ("extension", Some("uninstall")) => Some("remove")
+    ("skill", Some("show")) => Some("preview")
+    ("skill", Some("add")) => Some("install")
+    _ => sub
+  }
+  if canonical == name &&
+    verb == sub &&
+    !(canonical == "extension" && verb == Some("exec")) {
+    return argv
+  }
+  let args = argv.to_owned()
+  args[start] = canonical
+  if verb is Some(value) {
+    args[start + 1] = value
+  }
+  if canonical == "extension" &&
+    verb == Some("exec") &&
+    start == 0 &&
+    args.length() > 2 &&
+    args[2] != "--" {
+    args.insert(2, "--")
+  }
+  args[:]
 }

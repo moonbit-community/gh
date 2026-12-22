@@ -75,3 +75,10 @@ pub async fn edit(editor : String, content : String) -> String {
   ignore(@subprocess.run(bin, [..args, path]))
   @fs.read_text(path).trim_end().to_owned()
 }
+
+///|
+pub async fn execute(bin : String, args : Array[String]) -> Int32 {
+  @subprocess.run(bin, args, accepted_exit_code=_ => true).exit_code catch {
+    _ => raise Failure("could not start " + bin)
+  }
+}

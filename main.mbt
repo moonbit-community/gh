@@ -6,6 +6,13 @@ async fn main {
     backend,
     io: {
       env: @env.get_env_var,
+      install: @host_wasm.install,
+      execute: @host_process.execute,
+      read_line: @host_wasm.read_line,
+      realpath: path => @fs.realpath(path),
+      entries: @host_wasm.entries,
+      remove: path => @fs.remove(path, recursive=true),
+      link: @host_wasm.link,
       shell: @host_process.shell,
       clipboard: @host_process.clipboard,
       edit: @host_process.edit,

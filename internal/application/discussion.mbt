@@ -48,7 +48,7 @@ async fn Context::discussions(self : Context, action : String) -> Unit {
     return (self.app.io.open_url)(base + suffix)
   }
   if action == "list" {
-    let rows = @ops.discussions(
+    let page = @ops.discussions(
       self.client,
       repo,
       args.limit(),
@@ -62,11 +62,30 @@ async fn Context::discussions(self : Context, action : String) -> Unit {
       labels=args.csv("label"),
       search?=args.value("search"),
     )
-    return self.show(Json::array(rows.map(discussion_fields)), row => {
+    let rows = page.nodes.map(discussion_fields)
+    let keys = args.csv("json")
+    if !keys.is_empty() {
+      let out : Map[String, Json] = {
+        "discussions": Json::array(rows.map(row => select_fields(row, keys))),
+        "totalCount": page.total,
+      }
+      if page.next is Some(cursor) {
+        out["next"] = Json::string(cursor)
+      }
+      return self.app.json(Json::object(out), output_filter(args))
+    }
+    return self.show(Json::array(rows), row => {
       columns([
         @ops.text(row, "number"),
-        @ops.text(row, "title"),
+        @ops.text(row, "state"),
+        clean(@ops.text(row, "title")),
         @ops.text(@ops.field(row, "category"), "name"),
+        names(@ops.field(row, "labels"), "name"),
+        if row is { "answered": true, .. } {
+          "answered"
+        } else {
+          ""
+        },
         @ops.text(row, "updatedAt"),
       ])
     })

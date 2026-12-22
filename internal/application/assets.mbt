@@ -75,9 +75,6 @@ async fn Context::assets(self : Context, action : String) -> Unit {
       binary=false,
     )
   }
-  if tag is None && filters.is_empty() {
-    raise Failure("provide a tag, --pattern or --archive")
-  }
   let release = @ops.release(self.client, repo, tag)
   guard release is { "assets": Array(assets), .. } else {
     raise Failure("missing asset metadata")

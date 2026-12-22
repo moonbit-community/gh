@@ -8,6 +8,10 @@ fn needs_repository(args : @cli.Arguments) -> Bool {
   match args.command {
     Auth | Config | Alias | Search | Status | Org | Gist | SshKey | GpgKey =>
       false
+    AgentTask =>
+      args.action == "create" ||
+      (args.action == "view" && args.value("session") is Some(_))
+    Codespace | Attestation | Copilot | Preview | Skill | Extension => false
     Project => args.action is ("link" | "unlink") && args.value("team") is None
     Repo =>
       !(args.action
@@ -40,13 +44,16 @@ async fn Application::dispatch(
     self.settings(args)
     return 0
   }
+  if command is Copilot {
+    return self.copilot(args)
+  }
+  if command is Preview {
+    self.preview(args)
+    return 0
+  }
   let default_host = @github.hostname(
     (self.io.env)("GH_HOST").unwrap_or("github.com"),
   )
-  if command is Repo && action == "set-default" {
-    self.set_default(args, default_host)
-    return 0
-  }
   let checkout_view = command is Repo &&
     action == "view" &&
     args.repository is None
@@ -80,20 +87,45 @@ async fn Application::dispatch(
     )
   }
   let credential = self.token(host)
-  if credential is None {
+  if command is AgentTask {
+    guard host == "github.com" else {
+      raise Diagnostic("agent tasks are not supported on this host")
+    }
+    guard credential is Some((token, "hosts.yml" | "keyring")) &&
+      token.has_prefix("gho_") else {
+      raise Diagnostic(
+        "this command requires an OAuth token. Re-authenticate with: gh auth login",
+      )
+    }
+  }
+  let allow_signed_out = match command {
+    Release => action == "download"
+    Attestation =>
+      action == "trusted-root" ||
+      (action == "verify" && args.value("bundle") is Some(_))
+    Extension => action == "install"
+    Skill => true
+    _ => false
+  }
+  if credential is None && !allow_signed_out {
+    if command is Codespace && args.nested.is_empty() {
+      (self.io.stderr)(
+        "To get started with GitHub CLI, please run:  gh auth login -s codespace\n",
+      )
+      return 4
+    }
     (self.io.stderr)(
       "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\n",
     )
     return 4
   }
+  if command is Repo && action == "set-default" {
+    self.set_default(args, default_host)
+    return 0
+  }
   if git_error is Some(msg) {
     (self.io.stderr)(msg.replace_all(old="\u001b", new="") + "\n")
     return 1
-  }
-  if command is Browse {
-    guard repo is Some(repo) else { raise Failure("specify a repository") }
-    self.browse(repo, args)
-    return 0
   }
   let client = @github.Client(
     host,
@@ -109,6 +141,12 @@ async fn Application::dispatch(
 async fn Context::execute(self : Context) -> Unit {
   let { command, action, nested, .. } = self.args
   match command {
+    AgentTask => self.agent_tasks(action)
+    Codespace => self.codespaces(action)
+    Attestation => self.attestations(action)
+    Extension => self.extensions(action)
+    Skill => self.skills(action)
+    Browse => self.browse()
     Api => self.api()
     Repo if !nested.is_empty() => self.repo_resource(action, nested)
     Repo => self.repos(action)
@@ -136,6 +174,7 @@ async fn Context::execute(self : Context) -> Unit {
     Secret | Variable => self.variables(action)
     Gist => self.gists(action)
     SshKey | GpgKey => self.keys(action)
-    Auth | Config | Alias | Browse => raise Failure("unexpected local command")
+    Auth | Config | Alias | Copilot | Preview =>
+      raise Failure("unexpected local command")
   }
 }

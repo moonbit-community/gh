@@ -1,22 +1,48 @@
 ///|
+let download_options : Array[OptionSpec] = [
+  option(
+    "allow-escape-sequences", "Allow printing terminal escape sequences when writing an asset to standard output",
+  ),
+  option(
+    "archive",
+    "Download the source code archive in the specified format (zip or tar.gz)",
+    short='A',
+    value="format",
+  ),
+  option("clobber", "Overwrite existing files of the same name"),
+  option(
+    "dir",
+    "The directory to download files into (default \".\")",
+    short='D',
+    value="directory",
+  ),
+  option(
+    "output",
+    "The file to write a single asset to (use \"-\" to write to standard output)",
+    short='O',
+    value="file",
+  ),
+  option(
+    "pattern",
+    "Download only assets that match a glob pattern",
+    short='p',
+    value="stringArray",
+    repeat=true,
+  ),
+  option("skip-existing", "Skip downloading when files of the same name exist"),
+]
+
+///|
 fn asset_commands() -> Array[@arg.Command] {
   let tag = @arg.PositionArg("tag", num_args=@arg.ValueRange::single())
+  let (flags, options) = arguments(download_options)
   [
     @arg.Command(
       "download",
       about="Download release assets",
       positionals=[@arg.PositionArg("tag")],
-      options=[
-        @arg.OptionArg("dir", short='D'),
-        @arg.OptionArg("pattern", short='p', action=Append),
-        @arg.OptionArg("output", short='O', conflicts_with=["dir"]),
-        @arg.OptionArg("archive", short='A', conflicts_with=["pattern"]),
-      ],
-      flags=[
-        @arg.FlagArg("skip-existing", conflicts_with=["clobber"]),
-        @arg.FlagArg("clobber"),
-        @arg.FlagArg("allow-escape-sequences"),
-      ],
+      options~,
+      flags~,
     ),
     @arg.Command(
       "upload",

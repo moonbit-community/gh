@@ -44,12 +44,12 @@ async fn Context::labels(self : Context, action : String) -> Unit {
       )
     }
     let labels = @ops.connection(
-      self.client,
-      "query($owner:String!,$name:String!,$first:Int!,$after:String,$query:String,$orderBy:LabelOrder){repository(owner:$owner,name:$name){labels(first:$first,after:$after,query:$query,orderBy:$orderBy){nodes{id name description color isDefault} pageInfo{hasNextPage endCursor}}}}",
-      vars,
-      ["repository", "labels"],
-      args.limit(),
-    )
+        self.client,
+        "query($owner:String!,$name:String!,$first:Int!,$after:String,$query:String,$orderBy:LabelOrder){repository(owner:$owner,name:$name){labels(first:$first,after:$after,query:$query,orderBy:$orderBy){nodes{id name description color isDefault} pageInfo{hasNextPage endCursor}}}}",
+        vars,
+        ["repository", "labels"],
+        args.limit(),
+      ).nodes
     for label in labels {
       if label is Object(fields) && fields.get("description") is Some(Null) {
         fields["description"] = ""

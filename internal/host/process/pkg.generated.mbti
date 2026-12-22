@@ -6,6 +6,8 @@ pub async fn clipboard(String) -> Unit
 
 pub async fn edit(String, String) -> String
 
+pub async fn execute(String, Array[String]) -> Int32
+
 pub async fn git(Array[String]) -> String
 
 pub async fn keychain_change(String, String, String?) -> Unit

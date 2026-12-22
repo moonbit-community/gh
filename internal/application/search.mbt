@@ -121,7 +121,22 @@ async fn Context::search(self : Context, kind : String) -> Unit {
       "https://\{self.client.host}/search?" + params.join("&"),
     )
   }
-  let rows = @ops.collect(self.client, req, args.limit(), envelope="items")
+  let rows = @ops.collect(
+    self.client,
+    req,
+    args.limit(),
+    envelope="items",
+    search_query=terms.join(" "),
+  ) catch {
+    @ops.InvalidQuery(query, detail) =>
+      raise Diagnostic(
+        "Invalid search query " +
+        Json::string(query).stringify() +
+        ".\n" +
+        detail,
+      )
+    err => raise err
+  }
   self.show(Json::array(rows.map(row => search_fields(row, kind))), fn(row) {
     match kind {
       "repos" =>

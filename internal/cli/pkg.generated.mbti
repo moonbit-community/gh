@@ -4,13 +4,16 @@ package "cli/gh/internal/cli"
 // Values
 pub fn alias_name(ArrayView[String]) -> String?
 
-pub fn parse(ArrayView[String], aliases~ : Map[String, String]) -> Outcome raise
+pub fn parse(ArrayView[String], aliases~ : Map[String, String], full_help? : Bool) -> Outcome raise
 
 pub fn positive(String, String) -> Int32 raise
 
 pub fn qualifiers(String) -> Array[String]
 
 // Errors
+pub suberror UsageError {
+  UsageError(String)
+}
 
 // Types and methods
 pub struct Arguments {
@@ -29,6 +32,13 @@ pub fn Arguments::value(Self, String) -> String?
 pub fn Arguments::values(Self, String) -> Array[String]
 
 pub(all) enum Command {
+  AgentTask
+  Attestation
+  Codespace
+  Copilot
+  Extension
+  Preview
+  Skill
   Auth
   Config
   Alias

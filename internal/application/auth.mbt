@@ -47,6 +47,9 @@ async fn Application::auth(
     if self.environment_token(host) is Some((_, key)) {
       raise Failure("unset " + key + " before changing stored accounts")
     }
+    if action is ("logout" | "switch") && self.config.accounts().is_empty() {
+      raise Diagnostic("not logged in to any hosts")
+    }
     if action == "logout" {
       self.config.logout(host, args.value("user"))
       return 0
@@ -98,7 +101,7 @@ async fn Application::auth(
   }
   if action == "token" {
     guard self.token(host, user?=args.value("user")) is Some((token, _)) else {
-      raise Failure("no token found for " + host)
+      raise Diagnostic("no oauth token found for " + host)
     }
     self.io.print(token + "\n")
     return 0

@@ -1,0 +1,476 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+}
+----
+
+///|
+/// Each line is one invocation. Never inherit a user's credentials or Git
+/// configuration here. Only read-only cases below may receive GH_TOKEN.
+const OFFLINE =
+  #|nonexistent
+  #|nonexistent --help
+  #|auth status --json hosts
+  #|auth status -h github.com
+  #|pr ls
+  #|pr ls --help
+  #|pr list --not-a-flag
+  #|pr list --limit 0
+  #|pr list --limit abc
+  #|issue ls
+  #|rs ls
+  #|api
+  #|api --help
+  #|api -R cli/cli repos/{owner}/{repo}
+  #|issue
+  #|repo
+  #|help exit-codes
+  #|help actions
+  #|help formatting
+  #|help environment
+  #|config list
+  #|config get git_protocol
+  #|config set editor vim
+  #|config get editor
+  #|config set git_protocol ssh
+  #|config get git_protocol
+  #|config clear-cache
+  #|alias list
+  #|alias set sample status
+  #|sample
+  #|alias import aliases.yml
+  #|alias list
+  #|alias delete sample
+  #|alias list
+  #|sample
+  #|auth login --with-token --web
+  #|auth logout
+  #|auth refresh
+  #|auth setup-git
+  #|auth status
+  #|auth switch --user alice
+  #|auth token
+  #|api user
+  #|browse -n --actions
+  #|co 7
+  #|completion -s bash
+  #|licenses
+  #|status
+  #|discussion create -t Title -b Body -c General
+  #|discussion list -L 1 --json title
+  #|discussion comment 7 -b Body
+  #|discussion edit 7 -t Updated
+  #|discussion view 7
+  #|gist clone abc123
+  #|gist create file.txt
+  #|gist delete abc123 --yes
+  #|gist edit abc123 -d Updated
+  #|gist list --public
+  #|gist rename abc123 old new
+  #|gist view abc123 --raw
+  #|issue create -t Title -b Body
+  #|issue list --state open
+  #|issue status
+  #|issue close 7
+  #|issue comment 7 -b Body
+  #|issue delete 7 --yes
+  #|issue develop 7
+  #|issue edit 7 -t Updated
+  #|issue lock 7
+  #|issue pin 7
+  #|issue reopen 7
+  #|issue transfer 7 acme/dest
+  #|issue unlock 7
+  #|issue unpin 7
+  #|issue view 7 --json title
+  #|org list
+  #|pr create -t Title -b Body
+  #|pr list -L 1
+  #|pr status
+  #|pr checkout 7 --detach
+  #|pr checks 7
+  #|pr close 7
+  #|pr comment 7 -b Body
+  #|pr diff 7 --name-only
+  #|pr edit 7 -t Updated
+  #|pr lock 7
+  #|pr merge 7 --squash
+  #|pr ready 7
+  #|pr reopen 7
+  #|pr revert 7
+  #|pr review 7 --approve
+  #|pr unlock 7
+  #|pr update-branch 7
+  #|pr view 7 --json title
+  #|project close 1
+  #|project copy 1 --title Copy
+  #|project create --title Example
+  #|project delete 1
+  #|project edit 1 --title Updated
+  #|project field-create 1 --name Size --data-type NUMBER
+  #|project field-delete --id F1
+  #|project field-list 1
+  #|project item-add 1 --url https://github.com/acme/widgets/issues/7
+  #|project item-archive 1 --id I1
+  #|project item-create 1 --title New
+  #|project item-delete 1 --id I1
+  #|project item-edit --id I1 --title Updated
+  #|project item-list 1
+  #|project link 1 -R acme/widgets
+  #|project list
+  #|project mark-template 1
+  #|project unlink 1 -R acme/widgets
+  #|project view 1
+  #|release create v1 -n Notes
+  #|release list
+  #|release delete v1 --yes
+  #|release delete-asset v1 file.txt --yes
+  #|release download
+  #|release edit v1 --title Updated
+  #|release upload v1 file.txt
+  #|release verify v1
+  #|release verify-asset v1 file.txt
+  #|release view v1
+  #|repo create acme/new --private
+  #|repo list acme
+  #|repo archive acme/widgets --yes
+  #|repo clone acme/widgets
+  #|repo delete acme/widgets --yes
+  #|repo edit --description Updated
+  #|repo fork acme/widgets
+  #|repo read-dir
+  #|repo read-file README.md
+  #|repo rename new --yes
+  #|repo set-default --view
+  #|repo sync
+  #|repo unarchive acme/widgets --yes
+  #|repo view acme/widgets
+  #|repo autolink create T- https://example.org/<num>
+  #|repo autolink delete 1 --yes
+  #|repo autolink list
+  #|repo autolink view 1
+  #|repo deploy-key add file.txt
+  #|repo deploy-key delete 1
+  #|repo deploy-key list
+  #|repo gitignore list
+  #|repo gitignore view Go
+  #|repo license list
+  #|repo license view mit
+  #|cache delete 1
+  #|cache list
+  #|run cancel 1
+  #|run delete 1
+  #|run download 1
+  #|run list
+  #|run rerun 1
+  #|run view 1 --log
+  #|run watch 1
+  #|workflow disable ci.yml
+  #|workflow enable ci.yml
+  #|workflow list
+  #|workflow run ci.yml -f key=value
+  #|workflow view ci.yml
+  #|gpg-key add file.txt
+  #|gpg-key delete 1 --yes
+  #|gpg-key list
+  #|label clone acme/src
+  #|label create bug -c ff0000
+  #|label delete bug --yes
+  #|label edit bug -n defect
+  #|label list
+  #|ruleset check main
+  #|ruleset list
+  #|ruleset view 1
+  #|search code example
+  #|search commits example
+  #|search issues example
+  #|search prs example
+  #|search repos example
+  #|secret delete EXAMPLE
+  #|secret list
+  #|secret set EXAMPLE -b example
+  #|ssh-key add file.txt
+  #|ssh-key delete 1 --yes
+  #|ssh-key list
+  #|variable delete EXAMPLE
+  #|variable get EXAMPLE
+  #|variable list
+  #|variable set EXAMPLE -b example
+  #|codespace code -c sample --web
+  #|codespace cp -c sample file.txt remote:/tmp/file
+  #|codespace create -R acme/widgets -b main
+  #|codespace delete -c sample
+  #|codespace edit -c sample -d renamed
+  #|codespace jupyter -c sample
+  #|codespace list -L 1 --json name
+  #|codespace logs -c sample
+  #|codespace ports -c sample
+  #|codespace ports forward -c sample 8080:9090
+  #|codespace ports visibility -c sample 8080:private
+  #|codespace rebuild -c sample
+  #|codespace ssh -c sample
+  #|codespace stop -c sample
+  #|codespace view -c sample
+  #|skill install sample --from-local --dir installed
+  #|skill install sample sample --from-local --dir installed
+  #|skill list --dir installed --json skillName,agentHosts,scope,version,pinned
+  #|skill preview invalid
+  #|skill publish --dry-run --fix
+  #|skill search
+  #|skill update --all --dry-run
+  #|agent-task create Example
+  #|agent-task list -L 1
+  #|agent-task view 7
+  #|extension exec --help
+  #|attestation trusted-root --tuf-root root.json
+  #|attestation download file.txt -R acme/widgets
+  #|attestation verify file.txt -R acme/widgets
+  #|copilot --remove
+  #|extension browse
+  #|extension create gh-sample
+  #|extension exec sample
+  #|extension install invalid
+  #|extension list
+  #|extension remove sample
+  #|extension search example
+  #|extension upgrade --all --dry-run
+  #|preview prompter unknown
+
+///|
+const LOCAL_TOKEN =
+  #|pr list --limit 0
+  #|issue list --limit 0
+  #|auth token
+  #|auth token --hostname github.com
+
+///|
+const AGENT =
+  #|pr list --limit 0
+  #|issue list --not-a-flag
+  #|api -R cli/cli repos/{owner}/{repo}
+
+///|
+const READ_ONLY =
+  #|api repos/{owner}/{repo} --jq .full_name
+  #|browse -n --actions
+  #|browse -n 7 -R cli/cli
+  #|issue list -L 3 --json number,title
+  #|issue view 1 --json number,title,state,url
+  #|pr list -L 3 --json number,title,author
+  #|pr view 15408 --json number,title,state,author,headRefName
+  #|pr diff 15408 --name-only
+  #|run list -L 3 --json databaseId,workflowName,status
+  #|run view 50786664410 --json databaseId,status,conclusion
+  #|workflow list -L 5 --json id,name,state
+  #|workflow view 354871894 --yaml
+  #|release list -L 3 --json tagName,isDraft,isPrerelease
+  #|release view v2.102.0 --json tagName,url
+  #|repo list cli -L 3 --json nameWithOwner
+  #|repo view cli/cli --json nameWithOwner,defaultBranchRef
+  #|repo license list
+  #|repo gitignore list
+  #|repo gitignore view Go
+  #|repo read-file README.md
+  #|repo read-dir --json name,type,gitSHA,modeOctal
+  #|extension search --owner cli -L 2 --json fullName
+  #|discussion list -L 2 --json number,title
+  #|discussion view 15162 --json number,title
+  #|release verify v2.102.0 --format json --jq .verificationResult.statement.predicate.tag
+  #|release download v2.102.0 -p gh_2.102.0_checksums.txt
+  #|release verify-asset v2.102.0 gh_2.102.0_checksums.txt --format json --jq .verificationResult.statement.predicate.tag
+  #|label list -L 3 --json name,color
+  #|search issues --repo cli/cli --state open -L 3 --json number,title
+  #|search prs --repo cli/cli --state open -L 3 --json number,title
+  #|search repos cli/cli -L 1 --json fullName
+  #|repo license view mit
+  #|search commits fix --repo cli/cli -L 2 --json sha
+  #|search commits --repo cli/cli -L 2 --json sha
+  #|search code --repo cli/cli README -L 2 --json path
+
+///|
+fn equivalent(line : String, a : String, b : String) -> Bool {
+  if line == "licenses" {
+    return a.contains("MIT") && b.contains("MIT")
+  }
+  if line == "completion -s bash" {
+    return a.contains("complete ") &&
+      b.contains("complete ") &&
+      a.contains("gh") &&
+      b.contains("gh")
+  }
+  if a == b {
+    return true
+  }
+  if line.contains(" --json ") {
+    return (@json.parse(a, preserve_number_repr=true) ==
+    @json.parse(b, preserve_number_repr=true)) catch {
+      _ => false
+    }
+  }
+  false
+}
+
+///|
+async fn main {
+  let wasm = @fs.realpath("_build/wasm/release/build/gh.wasm")
+  let reference = @fs.realpath(
+    @env.get_env_var("GH_REFERENCE").unwrap_or_error(
+      Failure("set GH_REFERENCE to the official gh 2.102.0 binary"),
+    ),
+  )
+  let work = @fs.realpath(@fs.tmpdir(prefix="gh-compare"))
+  defer @fs.remove(work, recursive=true)
+  let live = @env.get_env_var("GH_COMPARE_LIVE") == Some("1")
+  let env = {
+    "GH_PROMPT_DISABLED": "1",
+    "GH_NO_UPDATE_NOTIFIER": "1",
+    "GH_REPO": if live {
+      "cli/cli"
+    } else {
+      "acme/widgets"
+    },
+  }
+  for key in ["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP"] {
+    if @env.get_env_var(key) is Some(value) {
+      env[key] = value
+    }
+  }
+  if live {
+    for
+      key in [
+        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+      ] {
+      if @env.get_env_var(key) is Some(value) {
+        env[key] = value
+      }
+    }
+    env["GH_TOKEN"] = @env.get_env_var("GH_TOKEN").unwrap_or_error(
+      Failure("set GH_TOKEN for read-only comparisons"),
+    )
+  } else {
+    env["HTTP_PROXY"] = "http://127.0.0.1:1"
+    env["HTTPS_PROXY"] = env["HTTP_PROXY"]
+  }
+  for dir in ["reference", "moon"] {
+    @fs.mkdir(work + "/" + dir)
+    @fs.write_text(work + "/" + dir + "/aliases.yml", "next: issue list\n")
+    @fs.mkdir(work + "/" + dir + "/sample")
+    @fs.write_text(
+      work + "/" + dir + "/sample/SKILL.md",
+      "---\nname: sample\ndescription: Test sample\n---\nExample\n",
+    )
+    @fs.write_text(work + "/" + dir + "/file.txt", "example\n")
+  }
+  async fn run(
+    original : Bool,
+    args : Array[String],
+  ) -> (Int32, String, String) {
+    let dir = work + (if original { "/reference" } else { "/moon" })
+    env["HOME"] = dir
+    env["GH_CONFIG_DIR"] = dir + "/config"
+    env["GH_CACHE_DIR"] = dir + "/cache"
+    let r = @process.run(
+      if original {
+        reference
+      } else {
+        "moonrun"
+      },
+      if original {
+        args
+      } else {
+        [wasm, "--", ..args]
+      },
+      cwd=dir,
+      inherit_env=false,
+      extra_env=env,
+      stdin=Empty,
+      stdout=Collect,
+      stderr=Collect,
+      accepted_exit_code=_ => true,
+    )
+    (r.exit_code, r.stdout_text(), r.stderr_text())
+  }
+  guard run(true, ["--version"]).1.has_prefix("gh version 2.102.0 ") else {
+    fail("expected gh 2.102.0")
+  }
+  async fn observe(
+    original : Bool,
+    args : Array[String],
+  ) -> (Int32, String, String) {
+    for attempt = 0; ; attempt = attempt + 1 {
+      let r = run(original, args)
+      if !live ||
+        r.0 == 0 ||
+        attempt >= 2 ||
+        ![
+          "timeout", "deadline exceeded", "connection reset", "unexpected EOF", "HTTP 502",
+          "HTTP 503", "HTTP 504", "could not complete", "could not read GitHub response",
+          "TLS handshake", "connection refused",
+        ].any(t => r.2.contains(t)) {
+        return r
+      }
+      let source = if original { "gh" } else { "Wasm" }
+      println(
+        "Retrying " + source + " after a transport error on " + args.join(" "),
+      )
+    }
+  }
+  let mut failed = 0
+  let mut gated = 0
+  let mut success = 0
+  let groups = if live { [READ_ONLY] } else { [OFFLINE, LOCAL_TOKEN, AGENT] }
+  let mut total = 0
+  for group, cases in groups {
+    if group == 1 {
+      env["GH_TOKEN"] = "fixture"
+    }
+    if group == 2 {
+      env["CODEX_CI"] = "1"
+    }
+    for raw in cases.split("\n") {
+      total += 1
+      let line = raw.to_owned()
+      let args = line.split(" ").map(s => s.to_owned()).collect()
+      let a = observe(true, args)
+      let b = observe(false, args)
+      let expected = if line == "search commits --repo cli/cli -L 2 --json sha" {
+        1
+      } else {
+        0
+      }
+      let equal_files = if live &&
+        args is ["release", "download", ..] &&
+        a.0 == 0 &&
+        b.0 == 0 {
+        let filename = "/gh_2.102.0_checksums.txt"
+        @fs.read_binary(work + "/reference" + filename) ==
+        @fs.read_binary(work + "/moon" + filename)
+      } else {
+        true
+      }
+      if !equal_files ||
+        (live && a.0 != expected) ||
+        a.0 != b.0 ||
+        a.2 != b.2 ||
+        !equivalent(line, a.1, b.1) {
+        println("DIFF \{line} (exit \{a.0} / \{b.0})")
+        if !live {
+          println("reference: " + a.2)
+          println("candidate: " + b.2)
+        }
+        failed += 1
+      } else if a.0 == 4 {
+        gated += 1
+      } else if a.0 == 0 {
+        success += 1
+      }
+    }
+  }
+  println(
+    "\{total} comparisons: \{success} successful, \{gated} sign-in required, \{total-success-gated-failed} other errors matched, \{failed} differences",
+  )
+  assert_eq(failed, 0)
+}

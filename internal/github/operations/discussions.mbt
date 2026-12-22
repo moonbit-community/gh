@@ -20,7 +20,7 @@ pub async fn discussions(
   order~ : String,
   labels~ : Array[String],
   search? : String,
-) -> Array[Json] {
+) -> Connection {
   guard sort is ("created" | "updated") && order is ("asc" | "desc") else {
     raise Failure("invalid discussion sort or order")
   }
@@ -30,7 +30,7 @@ pub async fn discussions(
     $|query Discussions($owner:String!,$name:String!,$first:Int!,$after:String,$states:[DiscussionState!],$answered:Boolean) {
     $|  repository(owner:$owner,name:$name) {
     $|    discussions(first:$first,after:$after,states:$states,answered:$answered,orderBy:{field:\{field_name},direction:\{direction}}) {
-    $|      pageInfo {hasNextPage endCursor} nodes {\{DISCUSSION_FIELDS}}
+    $|      totalCount pageInfo {hasNextPage endCursor} nodes {\{DISCUSSION_FIELDS}}
     $|    }
     $|  }
     $|}
@@ -73,7 +73,7 @@ pub async fn discussions(
       params["after"] = Json::string(cursor)
     }
     (
-      "query($q:String!,$first:Int!,$after:String){search(query:$q,type:DISCUSSION,first:$first,after:$after){pageInfo{hasNextPage endCursor} nodes{... on Discussion{\{DISCUSSION_FIELDS}}}}}",
+      "query($q:String!,$first:Int!,$after:String){search(query:$q,type:DISCUSSION,first:$first,after:$after){totalCount:discussionCount pageInfo{hasNextPage endCursor} nodes{... on Discussion{\{DISCUSSION_FIELDS}}}}}",
       params,
       ["search"],
     )

@@ -85,6 +85,7 @@ pub async fn dispatch_workflow(
 pub(all) enum RunAction {
   Cancel(force~ : Bool)
   Rerun(failed~ : Bool, debug~ : Bool)
+  RerunJob(debug~ : Bool)
   Delete
 }
 
@@ -95,17 +96,25 @@ pub async fn RunAction::execute(
   repo : @github.Repository,
   id : String,
 ) -> Unit {
-  let endpoint = "\{actions_path(repo)}/runs/\{id}"
+  let resource = if self is RerunJob(..) { "jobs" } else { "runs" }
+  let endpoint = "\{actions_path(repo)}/\{resource}/\{id}"
   let request = match self {
     Cancel(force~) =>
       @http.Request::post(
         endpoint + (if force { "/force-cancel" } else { "/cancel" }),
       )
-    Rerun(failed~, debug~) => {
-      let suffix = if failed { "/rerun-failed-jobs" } else { "/rerun" }
-      @http.Request::post(endpoint + suffix).body_json({
-        "enable_debug_logging": Json::boolean(debug),
-      })
+    Rerun(debug~, ..) | RerunJob(debug~) => {
+      let suffix = if self is Rerun(failed=true, ..) {
+        "/rerun-failed-jobs"
+      } else {
+        "/rerun"
+      }
+      let req = @http.Request::post(endpoint + suffix)
+      if debug {
+        req.body_json({ "enable_debug_logging": true })
+      } else {
+        req
+      }
     }
     Delete => @http.Request::delete(endpoint)
   }

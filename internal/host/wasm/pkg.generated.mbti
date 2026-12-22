@@ -1,16 +1,28 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "cli/gh/internal/host/wasm"
 
+import {
+  "cli/gh/internal/host",
+}
+
 // Values
 pub async fn clear_cache() -> Unit
 
 pub async fn create_directory(String) -> Unit
+
+pub async fn entries(String) -> Array[(String, @host.Entry)]
+
+pub async fn install(String, Map[String, Bytes], Bool) -> Unit
+
+pub async fn link(String, String) -> Unit
 
 pub async fn read(String) -> Bytes
 
 pub async fn read_cache(String) -> String?
 
 pub async fn read_config(String) -> String?
+
+pub async fn read_line() -> String?
 
 pub async fn write(String, Bytes, Bool) -> Unit
 
