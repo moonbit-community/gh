@@ -1,5 +1,0 @@
-import {
-  "moonbit-community/flate/zip",
-  "moonbit-community/flate/checksum",
-  "moonbitlang/core/encoding/utf8",
-}

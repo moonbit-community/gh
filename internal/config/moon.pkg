@@ -1,0 +1,10 @@
+import {
+  "moonbit-community/yaml",
+  "sjq497/shellwords",
+}
+
+import {
+  "moonbitlang/core/async",
+} for "test"
+
+supported_targets = "wasm"

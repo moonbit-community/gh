@@ -1,0 +1,134 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "cli/gh/internal/github/operations"
+
+import {
+  "cli/gh/internal/github",
+  "gaato/mttp_core",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn actions_path(@github.Repository) -> String
+
+pub async fn add_item(@github.Client, @json.Json, url? : String, title? : String, body? : String) -> @json.Json
+
+pub async fn auto_merge(@github.Client, @github.Repository, Int32, disable~ : Bool, method_~ : String, sha? : String, subject? : String, body? : String) -> Unit
+
+pub async fn change_discussion(@github.Client, @github.Repository, Int32?, Map[String, @json.Json], category? : String, comment~ : Bool) -> String
+
+pub async fn change_metadata(@github.Client, @github.Repository, Int32, String, Array[String], remove~ : Bool) -> Unit
+
+pub async fn checks(@github.Client, @github.Repository, Int32, required~ : Bool) -> Array[@json.Json]
+
+pub async fn collect(@github.Client, @mttp_core.Request, Int32, envelope? : String, keep? : (@json.Json) -> Bool) -> Array[@json.Json]
+
+pub async fn comment(@github.Client, @github.Repository, Int32, String) -> String
+
+pub async fn connection(@github.Client, String, Map[String, @json.Json], Array[String], Int32, keep? : (@json.Json) -> Bool) -> Array[@json.Json]
+
+pub async fn develop(@github.Client, @github.Repository, Int32, base? : String, name? : String) -> String
+
+pub async fn diff(@github.Client, @github.Repository, Int32, patch~ : Bool) -> Bytes
+
+pub async fn discussion(@github.Client, @github.Repository, Int32, comments? : Int32) -> @json.Json
+
+pub async fn discussions(@github.Client, @github.Repository, Int32, state~ : String, category? : String, author? : String, answered~ : Bool, after? : String) -> Array[@json.Json]
+
+pub async fn dispatch_workflow(@github.Client, @github.Repository, String, String, @json.Json) -> Unit
+
+pub fn field(@json.Json, String) -> @json.Json
+
+pub async fn find_pull(@github.Client, @github.Repository, String) -> @json.Json
+
+pub async fn issue_branches(@github.Client, @github.Repository, Int32) -> Array[@json.Json]
+
+pub async fn latest_tag(@github.Client, @github.Repository) -> String?
+
+pub async fn lock(@github.Client, @github.Repository, Int32, unlock~ : Bool, reason? : String) -> Unit
+
+pub async fn merge(@github.Client, @github.Repository, Int32, String, sha? : String, subject? : String, body? : String) -> Unit
+
+pub async fn owner_id(@github.Client, String) -> @json.Json
+
+pub async fn project(@github.Client, String, Int32) -> @json.Json
+
+pub async fn project_rows(@github.Client, @json.Json, Int32, fields~ : Bool) -> Array[@json.Json]
+
+pub async fn projects(@github.Client, String, Int32, closed~ : Bool) -> Array[@json.Json]
+
+pub async fn ready(@github.Client, @github.Repository, Int32, undo~ : Bool) -> Unit
+
+pub async fn release(@github.Client, @github.Repository, String?) -> @json.Json
+
+pub async fn releases(@github.Client, @github.Repository, Int32, exclude_drafts~ : Bool, exclude_prereleases~ : Bool) -> Array[@json.Json]
+
+pub async fn repositories(@github.Client, String?, Int32, visibility? : String, forks~ : Bool, source~ : Bool, archived~ : Bool, language? : String) -> Array[@json.Json]
+
+pub async fn repository(@github.Client, @github.Repository) -> @json.Json
+
+pub async fn revert_pull(@github.Client, @github.Repository, Int32, Map[String, @json.Json]) -> String
+
+pub async fn runs(@github.Client, @github.Repository, Int32, workflow? : String, filters~ : Map[String, String]) -> Array[@json.Json]
+
+pub async fn save_project(@github.Client, Map[String, @json.Json], create~ : Bool) -> @json.Json
+
+pub fn text(@json.Json, String) -> String
+
+pub async fn update_release(@github.Client, @github.Repository, String, Map[String, @json.Json], create~ : Bool) -> String
+
+pub fn url(@json.Json) -> String raise
+
+pub async fn verify_release(@github.Client, @github.Repository, String, Bytes?) -> @json.Json
+
+pub async fn workflow_id(@github.Client, @github.Repository, String) -> String
+
+pub async fn workflows(@github.Client, @github.Repository, Int32, all~ : Bool) -> Array[@json.Json]
+
+// Errors
+
+// Types and methods
+pub(all) enum ProjectChange {
+  Copy
+  Delete
+  NewField
+  RemoveField
+  RemoveItem
+  ArchiveItem(undo~ : Bool)
+  Template(undo~ : Bool)
+  Link(undo~ : Bool)
+  EditDraft
+  EditField(clear~ : Bool)
+}
+pub async fn ProjectChange::submit(Self, @github.Client, Map[String, @json.Json]) -> @json.Json
+
+pub(all) enum RunAction {
+  Cancel
+  Rerun(failed~ : Bool, debug~ : Bool)
+  Delete
+}
+pub async fn RunAction::execute(Self, @github.Client, @github.Repository, String) -> Unit
+
+#derive(Eq)
+pub(all) enum Ticket {
+  Issue
+  Pull
+}
+pub async fn Ticket::create(Self, @github.Client, @github.Repository, Map[String, @json.Json]) -> String
+pub async fn Ticket::edit(Self, @github.Client, @github.Repository, Int32, Map[String, @json.Json]) -> String
+pub async fn Ticket::enrich(Self, @github.Client, @github.Repository, Array[String], Array[@json.Json]) -> Unit
+pub async fn Ticket::list(Self, @github.Client, @github.Repository, Int32, state~ : String, head? : String, base? : String, filters~ : Array[String], draft~ : Bool) -> Array[@json.Json]
+pub fn Ticket::path(Self, @github.Repository) -> String
+pub async fn Ticket::view(Self, @github.Client, @github.Repository, Int32) -> @json.Json
+
+pub(all) enum TicketChange {
+  Pin
+  Unpin
+  Delete
+  Transfer(@github.Repository)
+  UpdateBranch(rebase~ : Bool)
+}
+pub async fn TicketChange::apply(Self, @github.Client, @github.Repository, Int32) -> Unit
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,57 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "cli/gh/internal/github"
+
+import {
+  "gaato/mttp_core",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn hostname(String) -> String raise
+
+pub fn public_host(String) -> Bool
+
+// Errors
+
+// Types and methods
+pub(all) struct Cache {
+  get : async (String) -> String?
+  put : async (String, String) -> Unit
+  clear : async () -> Unit
+}
+
+pub struct Client {
+  host : String
+  // private fields
+}
+pub fn Client::Client(String, &@mttp_core.Backend, token? : String) -> Self raise
+pub async fn Client::cached_get(Self, @mttp_core.Request, Cache, UInt64) -> Reply
+pub fn Client::check(Self, Reply, graphql? : Bool) -> Unit raise
+pub async fn Client::device_login(Self, String, Array[String], async (String, String) -> Unit) -> String
+pub async fn Client::download(Self, String, binary? : Bool) -> Bytes
+pub async fn Client::graphql(Self, String, @json.Json) -> @json.Json
+pub async fn Client::public_download(Self, String) -> Reply
+pub fn Client::redact(Self, String) -> String
+pub async fn Client::request(Self, @mttp_core.Request) -> @json.Json
+pub async fn Client::send(Self, @mttp_core.Request) -> Reply
+pub async fn Client::upload_asset(Self, Repository, String, String, Bytes, label? : String) -> Unit
+
+pub struct Reply {
+  status : Int32
+  headers : @mttp_core.Headers
+  bytes : Bytes
+}
+pub fn Reply::json(Self) -> @json.Json raise
+pub fn Reply::next(Self) -> String?
+
+pub struct Repository {
+  host : String
+  owner : String
+  name : String
+}
+pub fn Repository::parse(String, default_host~ : String) -> Self raise
+pub fn Repository::slug(Self) -> String
+
+// Type aliases
+
+// Traits

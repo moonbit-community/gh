@@ -1,0 +1,23 @@
+import {
+  "cli/gh/internal/cli",
+  "cli/gh/internal/config",
+  "cli/gh/internal/format",
+  "cli/gh/internal/github",
+  "cli/gh/internal/github/operations" @ops,
+  "cli/gh/internal/host",
+  "cli/gh/internal/seal",
+  "gaato/mttp_core" @http,
+  "justjavac/glob",
+  "moonbit-community/moonjq" @jq,
+  "moonbitlang/core/archive/zip",
+  "moonbitlang/core/async",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/int",
+  "moonbitlang/core/json",
+}
+
+supported_targets = "wasm"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/archive/zip" ],
+)

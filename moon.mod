@@ -1,17 +1,6 @@
-// Learn more about moon.mod configuration:
-// https://docs.moonbitlang.com/en/latest/toolchain/moon/module.html
-//
-// To add a dependency, run this command in your terminal:
-//   moon add moonbitlang/x
-//
-// Or manually declare it in `import`, for example:
-// import {
-//   "moonbitlang/x@0.4.6",
-// }
+name = "cli/gh"
 
-name = "ZSeanYves/gh"
-
-version = "0.1.0"
+version = "0.1.1"
 
 readme = "README.md"
 
@@ -19,22 +8,20 @@ repository = "https://github.com/moonbit-community/gh"
 
 license = "Apache-2.0"
 
-keywords = [ "github", "gh", "cli", "api" ]
+keywords = [ "github", "cli", "moonx", "wasm" ]
 
-preferred_target = "native"
+preferred_target = "wasm"
 
-description = "A GitHub-first MoonBit CLI and SDK targeting gh v2.102.0 compatibility."
+description = "GitHub command-line client for MoonX, written in MoonBit."
 
 import {
-  "moonbitlang/async@0.22.5",
-  "moonbitlang/x@0.5.5",
-  "ZSeanYves/MoonbitHTTP@0.7.0",
-  "mizchi/experimental_crypto@0.0.2",
-  "cc06b/mooncry@0.95.0",
-  "bobzhang/moonjq@0.2.0",
-  "moonbit-community/unicodewidth@0.2.1",
-  "moonbitlang/regexp@0.3.6",
-  "moonbit-community/tty@0.5.0",
-  "moonbit-community/pty@0.4.3",
-  "moonbit-community/flate@0.8.4",
+  "gaato/mttp@0.6.0",
+  "gaato/mttp_core@0.4.0",
+  "justjavac/glob@0.2.0",
+  "moonbit-community/moonjq@0.2.0",
+  "moonbit-community/yaml@0.0.10",
+  "moonbitstack/mooncrypt@0.5.5",
+  "moonrockz/sigstore@0.25.0",
+  "sjq497/shellwords@0.6.1",
+  "gaato/snappy@0.1.1",
 }

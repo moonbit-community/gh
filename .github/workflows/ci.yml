@@ -1,5 +1,4 @@
-name: GitHub CLI CI
-
+name: CI
 on:
   push:
   pull_request:
@@ -8,176 +7,29 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: github-ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  quality:
-    name: Formatting and public interfaces
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install pinned MoonBit toolchain and core
-        uses: hustcer/setup-moonbit@87e2bdf5cf20d3b6f5c5f266a8a513f503bb5b76 # v1
-        with:
-          version: 0.10.16+b1a0e846e
-          core-version: 0.10.16+b1a0e846e
-
-      - name: Update registry
-        run: moon update
-
-      - name: Check formatting including automation
-        run: |
-          moon fmt --check
-          moon fmt --check scripts/*.mbtx
-
-      - name: Generate public interfaces
-        run: moon info
-
-      - name: Check generated interfaces are committed
-        run: git diff --exit-code -- '*.mbti'
-
-  native:
-    name: Native (${{ matrix.platform }})
+  wasm:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            platform: linux-x64
-          - os: macos-15
-            platform: macos-arm64
-          - os: windows-2025
-            platform: windows-x64
+    timeout-minutes: 15
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-
-      - name: Install pinned MoonBit toolchain and core
-        uses: hustcer/setup-moonbit@87e2bdf5cf20d3b6f5c5f266a8a513f503bb5b76 # v1
+      - uses: hustcer/setup-moonbit@87e2bdf5cf20d3b6f5c5f266a8a513f503bb5b76
         with:
-          version: 0.10.16+b1a0e846e
-          core-version: 0.10.16+b1a0e846e
-
-      - name: Update registry
-        run: moon update
-
-      - name: Resolve dependencies on the clean runner
-        run: moon check --target native --deny-warn
-
-      - name: Check Native packages without warnings
-        run: moon check --target native --frozen --deny-warn
-
-      - name: Test Native packages and loopback HTTP fixtures
-        run: moon test --target native --frozen
-
-      - name: Build the GitHub CLI
-        run: moon build --target native --frozen --release --deny-warn cmd/main
-
-      - name: Validate the pinned command, flag and JSON field acceptance inventory
-        run: moon run --target native scripts/acceptance_matrix.mbtx -- --check
-
-      - name: Validate the shared live scope guard without credentials or network
-        run: moon run --target native scripts/run_acceptance.mbtx -- core_acceptance --self-test
-
-      - name: Check the two-account runner without personal credentials
-        run: moon check --target native --deny-warn scripts/acceptance_auth_accounts.mbtx
-
-      - name: Compare formatter pipe and PTY behavior with fixed oracle captures
-        if: runner.os == 'macOS'
-        run: moon run --target native scripts/verify_formatter.mbtx -- _build/native/release/build/ZSeanYves/gh/cmd/main/main.exe _build/formatter-ci
-
-      - name: Compare Actions downloads, logs and cryptographic Release verification
-        if: runner.os == 'macOS'
-        run: moon run --target native scripts/verify_actions_release.mbtx -- _build/native/release/build/ZSeanYves/gh/cmd/main/main.exe _build/actions-release-ci
-
-      - name: Compare isolated cache removal in pipes and real terminals
-        if: runner.os == 'macOS'
-        run: moon run --target native scripts/config_cache_oracle.mbtx -- _build/native/release/build/ZSeanYves/gh/cmd/main/main.exe _build/config-cache-ci.json testdata/config-cache-oracle-v2.102.0.json
-
-      - name: Preserve Actions and Release differential evidence
-        if: always() && runner.os == 'macOS'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: actions-release-${{ matrix.platform }}-${{ github.sha }}
-          path: _build/actions-release-ci
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Preserve formatter differential evidence
-        if: always() && runner.os == 'macOS'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: formatter-${{ matrix.platform }}-${{ github.sha }}
-          path: _build/formatter-ci
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Check the local fixture runner
-        run: moon check --target native --deny-warn scripts/live_github_fixture.mbtx
-
-      - name: Validate fixture logic without GitHub credentials or network requests
-        run: moon run --target native scripts/live_github_fixture.mbtx -- --self-test
-
-      - name: Check the write fixture runner
-        run: moon check --target native --deny-warn scripts/live_github_write_fixture.mbtx
-
-      - name: Validate write fixture logic without GitHub credentials or network requests
-        run: moon run --target native scripts/live_github_write_fixture.mbtx -- --self-test
-
-      - name: Check the command repair fixture runner
-        run: moon check --target native --deny-warn scripts/live_github_repair_fixture.mbtx
-
-      - name: Validate command repair comparisons without credentials or network requests
-        run: moon run --target native scripts/live_github_repair_fixture.mbtx -- --self-test
-
-      - name: Preserve the built GitHub CLI
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: gh-${{ matrix.platform }}-${{ github.sha }}
-          path: _build/native/release/build/ZSeanYves/gh/cmd/main/main.exe
-          if-no-files-found: warn
-          retention-days: 14
-
-  portable:
-    name: Portable (${{ matrix.target }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [wasm, wasm-gc, js]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install pinned MoonBit toolchain and core
-        uses: hustcer/setup-moonbit@87e2bdf5cf20d3b6f5c5f266a8a513f503bb5b76 # v1
-        with:
-          version: 0.10.16+b1a0e846e
-          core-version: 0.10.16+b1a0e846e
-
-      - name: Update registry
-        run: moon update
-
-      - name: Resolve dependencies on the clean runner
-        run: moon check --target ${{ matrix.target }} --deny-warn
-
-      - name: Check portable packages without warnings
-        run: moon check --target ${{ matrix.target }} --frozen --deny-warn
-
-      - name: Test portable packages
-        run: moon test --target ${{ matrix.target }} --frozen
+          version: latest
+          core-version: latest
+      - run: moon update
+      - run: moon check --deny-warn
+      - run: moon fmt --check
+      - run: moon fmt --check tests/wasm_contract.mbtx
+      - run: moon info
+      - run: git diff --exit-code -- '*.mbti'
+      - run: moon test --deny-warn
+      - run: moon test --release --deny-warn
+      - run: moon build --release --deny-warn --target wasm .
+      - run: moonx tests/wasm_contract.mbtx

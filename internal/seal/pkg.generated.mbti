@@ -1,0 +1,13 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "cli/gh/internal/seal"
+
+// Values
+pub fn secret(String, Bytes) -> String raise
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

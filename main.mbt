@@ -1,0 +1,33 @@
+///|
+async fn main {
+  let backend = @mttp.backend()
+  defer backend.close()
+  let app : @application.Application = {
+    backend,
+    io: {
+      env: @env.get_env_var,
+      git: @host_process.git,
+      open_url: @host_process.open_url,
+      read: @host_wasm.read,
+      directory: @host_wasm.create_directory,
+      write: @host_wasm.write,
+      stdout: bytes => @stdio.stdout.write(bytes),
+      stderr: text => @stdio.stderr.write(@utf8.encode(text)),
+    },
+    config: {
+      read: @host_wasm.read_config,
+      replace: @host_wasm.write_config,
+      lookup: @host_process.keychain_get,
+      update: @host_process.keychain_change,
+    },
+    cache: {
+      get: @host_wasm.read_cache,
+      put: @host_wasm.write_cache,
+      clear: @host_wasm.clear_cache,
+    },
+  }
+  let code = app.run(@env.args()[1:]) catch { _ => 1 }
+  if code != 0 {
+    @env.exit(code)
+  }
+}

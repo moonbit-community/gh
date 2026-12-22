@@ -1,0 +1,180 @@
+///|
+pub struct Client {
+  host : String
+  priv origin : String
+  priv token : String?
+  priv backend : &@http.Backend
+}
+
+///|
+pub fn Client::Client(
+  host : String,
+  backend : &@http.Backend,
+  token? : String,
+) -> Client raise {
+  let host = hostname(host)
+  let origin = if host == "github.com" {
+    "https://api.github.com"
+  } else if host.has_suffix(".ghe.com") {
+    "https://api." + host
+  } else {
+    "https://" + host
+  }
+  { host, origin, token, backend, }
+}
+
+///|
+pub fn public_host(host : String) -> Bool {
+  host == "github.com" || host.has_suffix(".ghe.com")
+}
+
+///|
+/// Resolve paths once. Never send credentials to a server named by a Link header.
+fn Client::resolve(self : Client, endpoint : String) -> String raise {
+  guard !endpoint.contains_any(chars="\r\n\t #") else {
+    raise Failure("invalid API path")
+  }
+  if endpoint.contains("://") && !endpoint.has_prefix("/") {
+    guard endpoint.has_prefix(self.origin + "/") else {
+      raise Failure("refusing cross-origin API request")
+    }
+    return endpoint
+  }
+  let path = endpoint.trim_start(chars="/")
+  if public_host(self.host) {
+    "\{self.origin}/\{path}"
+  } else if path == "graphql" || path.has_prefix("graphql?") {
+    "\{self.origin}/api/\{path}"
+  } else {
+    "\{self.origin}/api/v3/\{path}"
+  }
+}
+
+///|
+pub struct Reply {
+  status : Int32
+  headers : @http.Headers
+  bytes : Bytes
+}
+
+///|
+pub fn Reply::next(self : Reply) -> String? {
+  @client.parse_link_next(self.headers)
+}
+
+///|
+pub fn Reply::json(self : Reply) -> Json raise {
+  @json.parse(@utf8.decode(self.bytes), preserve_number_repr=true) catch {
+    _ => raise Failure("expected a JSON response from GitHub")
+  }
+}
+
+///|
+pub fn Client::redact(self : Client, message : String) -> String {
+  if self.token is Some(token) && !token.is_empty() {
+    message.replace_all(old=token, new="[redacted]")
+  } else {
+    message
+  }
+}
+
+///|
+pub fn Client::check(
+  self : Client,
+  reply : Reply,
+  graphql~ : Bool = false,
+) -> Unit raise {
+  let failed = reply.status < 200 || reply.status >= 300
+  if !failed && !graphql {
+    return
+  }
+  let body = reply.json() catch { _ => Json::null() }
+  if failed {
+    let detail = match body {
+      { "message": String(msg), .. } => self.redact(msg)
+      _ => @http.reason_phrase(reply.status)
+    }
+    raise Failure("\{detail} (HTTP \{reply.status})")
+  }
+  if body is { "errors": [first, ..], .. } {
+    match first {
+      { "message": String(msg), .. } =>
+        raise Failure("GraphQL: " + self.redact(msg))
+      _ => raise Failure("GraphQL request failed")
+    }
+  }
+}
+
+///|
+const MAX_RESPONSE : Int32 = 32 * 1024 * 1024
+
+///|
+/// One exchange, including error responses. No implicit redirects or retries.
+pub async fn Client::send(self : Client, request : @http.Request) -> Reply {
+  let url = self.resolve(request.url)
+  self.exchange({ ..request, url, }, authenticated=true)
+}
+
+///|
+async fn Client::exchange(
+  self : Client,
+  request : @http.Request,
+  authenticated~ : Bool,
+) -> Reply {
+  let mut headers = request.headers
+  if !headers.contains("Accept") {
+    headers = headers.add("Accept", "application/vnd.github+json")
+  }
+  if !headers.contains("User-Agent") {
+    headers = headers.add("User-Agent", "moonx-gh")
+  }
+  if authenticated &&
+    self.token is Some(value) &&
+    !headers.contains("Authorization") {
+    headers = headers.add("Authorization", "Bearer " + value)
+  }
+  let wire = { ..request, headers, }
+  let response = self.backend.send(wire, {
+    timeout_ms: Some(30000),
+    body: Exchange(max_bytes=MAX_RESPONSE),
+  }) catch {
+    _ =>
+      raise Failure(
+        "could not complete \{request.meth} request to \{self.host}",
+      )
+  }
+  defer response.close()
+  let bytes = response.body.read_all(max=MAX_RESPONSE) catch {
+    _ => raise Failure("could not read GitHub response")
+  }
+  { status: response.status, headers: response.headers, bytes, }
+}
+
+///|
+pub async fn Client::request(self : Client, request : @http.Request) -> Json {
+  let reply = self.send(request)
+  self.check(reply, graphql=request.url == "graphql")
+  if reply.bytes.is_empty() {
+    Json::null()
+  } else {
+    reply.json()
+  }
+}
+
+///|
+pub async fn Client::graphql(
+  self : Client,
+  query : String,
+  variables : Json,
+) -> Json {
+  let result = self.request(
+    @http.Request::post("graphql").body_json({
+      "query": Json::string(query),
+      "variables": variables,
+    }),
+  )
+  guard result is { "data": data, .. } else {
+    raise Failure("missing GraphQL data")
+  }
+  data
+}

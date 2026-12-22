@@ -1,3 +1,13 @@
 import {
-  "moonbitlang/core/string",
+  "cli/gh/internal/application",
+  "cli/gh/internal/host/process" @host_process,
+  "cli/gh/internal/host/wasm" @host_wasm,
+  "gaato/mttp",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/env",
+  "moonbitlang/core/encoding/utf8",
 }
+
+pkgtype(kind: "executable")
+
+supported_targets = "wasm"

@@ -1,0 +1,11 @@
+import {
+  "moonbitstack/mooncrypt/kex/x25519",
+  "moonbitstack/mooncrypt/hash/blake2",
+  "moonbitstack/mooncrypt/cipher/salsa20",
+  "moonbitstack/mooncrypt/mac/poly1305",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/env",
+}
+
+supported_targets = "wasm"

@@ -1,0 +1,13 @@
+.DS_Store
+_build/
+target/
+.mooncakes/
+.local/
+.git/
+.github/
+.env
+*.key
+*.pem
+AGENTS.md
+CONTRIBUTING.md
+tests/

@@ -1,0 +1,19 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "cli/gh/internal/host/process"
+
+// Values
+pub async fn git(Array[String]) -> String
+
+pub async fn keychain_change(String, String, String?) -> Unit
+
+pub async fn keychain_get(String, String) -> String?
+
+pub async fn open_url(String) -> Unit
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

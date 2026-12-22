@@ -1,0 +1,66 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "cli/gh/internal/cli"
+
+// Values
+pub fn alias_name(ArrayView[String]) -> String?
+
+pub fn parse(ArrayView[String], expansion? : String) -> Outcome raise
+
+pub fn positive(String, String) -> Int32 raise
+
+pub fn qualifiers(String) -> Array[String]
+
+// Errors
+
+// Types and methods
+pub struct Arguments {
+  command : Command
+  action : String
+  nested : String
+  repository : String?
+  // private fields
+}
+pub fn Arguments::csv(Self, String) -> Array[String]
+pub fn Arguments::flag(Self, String) -> Bool
+pub fn Arguments::flag_value(Self, String) -> Bool?
+pub fn Arguments::limit(Self) -> Int32 raise
+pub fn Arguments::required(Self, String) -> String raise
+pub fn Arguments::value(Self, String) -> String?
+pub fn Arguments::values(Self, String) -> Array[String]
+
+pub(all) enum Command {
+  Auth
+  Config
+  Alias
+  Api
+  Repo
+  Browse
+  Status
+  Issue
+  Pull
+  Run
+  Workflow
+  Release
+  Search
+  Label
+  Discussion
+  Project
+  Cache
+  Ruleset
+  Variable
+  Secret
+  Gist
+  SshKey
+  GpgKey
+  Org
+}
+
+pub(all) enum Outcome {
+  Display(String)
+  Invalid(String)
+  Execute(Arguments)
+}
+
+// Type aliases
+
+// Traits

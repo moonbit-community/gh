@@ -4,47 +4,29 @@ This is a [MoonBit](https://docs.moonbitlang.com) project.
 
 ## Project-specific architecture
 
-The `master` branch contains only the GitHub command-line client and SDK.
-The compatibility oracle is pinned to GitHub CLI v2.102.0. Core command parity
-is the first milestone; full built-in command compatibility requires the
-separately tracked integrations to pass their own acceptance cases. Help
-snapshots alone do not establish implementation compatibility.
+The repository root is the single Wasm executable module `cli/gh`. Continue
+GitHub work on `master`. Keep MoonHub work on `codex/moonhub-adapter`.
 
-- The root package owns provider-neutral request, response, error, and trace
-  contracts.
-- `github/` owns GitHub configuration, raw REST/GraphQL calls, and provider
-  behavior; command-specific typed operations belong in `github/operations/`.
-- `github_cli/` owns GitHub parsing, output, and exit-code policy.
-- `codex/moonhub-adapter` preserves the pre-split MoonHub DTOs, configuration,
-  commands, test assets, and historical documentation. These packages are not
-  part of the `master` working tree or dependency graph.
-- `cmd/main/` is the thin native executable entrypoint.
-- `native/` composes upstream HTTP, authentication, process, and JSONL adapters.
-  Its public API uses root or deliberately public provider-owned types.
-- Future transport, auth, persistence, and redaction helpers belong in focused
-  packages under `internal/`; public concrete types stay in the facade or a
-  deliberately public package.
-- Continue GitHub compatibility work on `master`. Future MoonHub work belongs
-  on `codex/moonhub-adapter`, after GitHub core parity, and must follow the real
-  `/-/api/v1` client protocol rather than the historical `/api/v1` proposal.
-  MoonHub server database/Web packages remain outside client dependencies.
-  Browser HTML, cookies, and CSRF forms are not a CLI transport.
+- `main.mbt` assembles the HTTP backend, process and file adapters, configuration
+  store and cache. Keep application code in `internal/`.
+- `internal/cli` owns command declarations, arguments, help and completion.
+  `internal/application` coordinates commands, output and exit status.
+- `internal/github` owns requests, origin checks, credentials on the wire and
+  response handling. Typed operations live in `internal/github/operations`.
+  Use GitHub REST and GraphQL. Keep credentials out of diagnostics.
+- `internal/config` owns settings and accounts. `internal/host` defines the
+  application I/O contract. File and process adapters live in its `wasm` and
+  `process` subpackages.
+- Exercise command behavior in `tests/commands` with injected services. Run
+  `moon build --release --target wasm .` and `moonx tests/wasm_contract.mbtx`
+  to check the real executable. Keep account and repository tests isolated.
 - Prefer suitable community/upstream MoonBit packages before implementing a
   general capability. Keep project code focused on provider policy; record why
   an existing package is unsuitable before replacing it. Project sources and
   automation remain MoonBit (`.mbt`/`.mbtx`); upstream FFI is allowed.
 
-The scope, dependency direction, trace policy, runtime targets, and current
-architecture live in [`docs/architecture.md`](docs/architecture.md).
-The pinned compatibility contract and evidence limits are in
-[`docs/compat/gh-v2.102.0.md`](docs/compat/gh-v2.102.0.md) and
-[`docs/compat/oracle-status.md`](docs/compat/oracle-status.md). Use the
-[documentation index](docs/README.md) for current GitHub development. The old
-`docs/guides/`, `docs/contracts/`, and `docs/report/` are preserved only on
-`codex/moonhub-adapter`; they do not define the GitHub contract.
-
-You can browse and install extra skills here:
-<https://github.com/moonbitlang/skills>
+See [README.md](README.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for
+usage, dependencies, package boundaries and the verification commands.
 
 ## Project Structure
 
@@ -61,9 +43,6 @@ You can browse and install extra skills here:
 - MoonBit code is organized in block style, each block is separated by `///|`,
   the order of each block is irrelevant. In some refactorings, you can process
   block by block independently.
-
-- Try to keep deprecated blocks in file called `deprecated.mbt` in each
-  directory.
 
 ## Tooling
 

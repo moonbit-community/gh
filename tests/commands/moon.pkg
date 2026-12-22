@@ -1,0 +1,20 @@
+import {
+  "cli/gh/internal/application",
+  "cli/gh/internal/github",
+  "gaato/mttp",
+  "gaato/mttp_core" @http,
+  "gaato/mttp_core/testing",
+  "moonbitlang/core/archive/zip",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/socket",
+  "moonbitlang/core/async/http" @server,
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+} for "test"
+
+supported_targets = "wasm"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/archive/zip" ],
+)

@@ -1,0 +1,26 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "cli/gh/internal/application"
+
+import {
+  "cli/gh/internal/config",
+  "cli/gh/internal/github",
+  "cli/gh/internal/host",
+  "gaato/mttp_core",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub(all) struct Application {
+  io : @host.Host
+  backend : &@mttp_core.Backend
+  config : @config.Store
+  cache : @github.Cache
+}
+pub async fn Application::run(Self, ArrayView[String]) -> Int32
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,110 @@
+///|
+pub fn actions_path(repo : @github.Repository) -> String {
+  "repos/\{repo.slug()}/actions"
+}
+
+///|
+pub async fn runs(
+  client : @github.Client,
+  repo : @github.Repository,
+  count : Int32,
+  workflow? : String,
+  filters~ : Map[String, String],
+) -> Array[Json] {
+  let base = actions_path(repo)
+  let prefix = match workflow {
+    Some(w) => "\{base}/workflows/\{@http.percent_encode(w)}"
+    None => base
+  }
+  let mut request = @http.Request::get(prefix + "/runs")
+  for name, v in filters {
+    request = request.query(name, v)
+  }
+  collect(client, request, count, envelope="workflow_runs")
+}
+
+///|
+pub async fn workflows(
+  client : @github.Client,
+  repo : @github.Repository,
+  count : Int32,
+  all~ : Bool,
+) -> Array[Json] {
+  collect(
+    client,
+    @http.Request::get(actions_path(repo) + "/workflows"),
+    count,
+    envelope="workflows",
+    keep=row => all || row is { "state": "active", .. },
+  )
+}
+
+///|
+pub async fn workflow_id(
+  client : @github.Client,
+  repo : @github.Repository,
+  value : String,
+) -> String {
+  if value =~ re"^[0-9]+$" ||
+    value.has_suffix(".yml") ||
+    value.has_suffix(".yaml") {
+    return @http.percent_encode(value)
+  }
+  let matches = workflows(client, repo, 1000, all=true).filter(w => {
+    text(w, "name").equal_ignore_ascii_case(value)
+  })
+  guard matches is [workflow] else {
+    raise Failure("expected a unique workflow name or file")
+  }
+  text(workflow, "id")
+}
+
+///|
+pub async fn dispatch_workflow(
+  client : @github.Client,
+  repo : @github.Repository,
+  id : String,
+  ref_name : String,
+  inputs : Json,
+) -> Unit {
+  guard inputs is Object(_) && !ref_name.is_empty() else {
+    raise Failure("expected workflow inputs and a ref")
+  }
+  let endpoint = "\{actions_path(repo)}/workflows/\{id}/dispatches"
+  ignore(
+    client.request(
+      @http.Request::post(endpoint).body_json({
+        "ref": Json::string(ref_name),
+        "inputs": inputs,
+      }),
+    ),
+  )
+}
+
+///|
+pub(all) enum RunAction {
+  Cancel
+  Rerun(failed~ : Bool, debug~ : Bool)
+  Delete
+}
+
+///|
+pub async fn RunAction::execute(
+  self : RunAction,
+  client : @github.Client,
+  repo : @github.Repository,
+  id : String,
+) -> Unit {
+  let endpoint = "\{actions_path(repo)}/runs/\{id}"
+  let request = match self {
+    Cancel => @http.Request::post(endpoint + "/cancel")
+    Rerun(failed~, debug~) => {
+      let suffix = if failed { "/rerun-failed-jobs" } else { "/rerun" }
+      @http.Request::post(endpoint + suffix).body_json({
+        "enable_debug_logging": Json::boolean(debug),
+      })
+    }
+    Delete => @http.Request::delete(endpoint)
+  }
+  ignore(client.request(request))
+}

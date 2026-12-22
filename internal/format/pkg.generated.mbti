@@ -1,0 +1,21 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "cli/gh/internal/format"
+
+import {
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn parse(String) -> Template raise
+
+// Errors
+
+// Types and methods
+pub struct Template {
+  // private fields
+}
+pub fn Template::render(Self, @json.Json) -> String raise
+
+// Type aliases
+
+// Traits

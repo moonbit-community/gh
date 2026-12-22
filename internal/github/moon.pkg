@@ -1,0 +1,13 @@
+import {
+  "gaato/mttp_core" @http,
+  "gaato/mttp_core/client",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "moonbitlang/core/async",
+  "moonbitlang/core/env",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/string",
+  "moonbitstack/mooncrypt/hash/sha2",
+}
+
+supported_targets = "wasm"

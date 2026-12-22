@@ -1,0 +1,116 @@
+///|
+fn search_fields(item : Json, kind : String) -> Json {
+  let fields = common_fields(item)
+  match kind {
+    "issues" | "prs" => {
+      fields["isPullRequest"] = Json::boolean(item is { "pull_request": _, .. })
+      fields["isDraft"] = @ops.field(item, "draft")
+      fields["author"] = @ops.field(item, "user")
+      fields["isLocked"] = @ops.field(item, "locked")
+      fields["commentsCount"] = @ops.field(item, "comments")
+      let path = @ops.text(item, "repository_url")
+      if path.after("/repos/") is Some(slug) &&
+        slug.split_once("/") is Some((_, name)) {
+        fields["repository"] = {
+          "name": Json::string(name.to_owned()),
+          "nameWithOwner": Json::string(slug.to_owned()),
+        }
+      }
+    }
+    "repos" =>
+      for
+        (name, key) in [
+          ("isArchived", "archived"),
+          ("isDisabled", "disabled"),
+          ("isFork", "fork"),
+          ("isPrivate", "private"),
+        ] {
+        fields[name] = @ops.field(item, key)
+      }
+    _ => ()
+  }
+  Json::object(fields)
+}
+
+///|
+async fn Context::search(self : Context, kind : String) -> Unit {
+  let args = self.args
+  let terms = args.values("query").copy()
+  if kind == "issues" && !args.flag("include-prs") {
+    terms.push("is:issue")
+  }
+  if kind == "prs" {
+    terms.push("is:pr")
+  }
+  for key in ["draft", "archived", "fork"] {
+    if args.flag(key) {
+      terms.push(key + ":true")
+    }
+  }
+  if args.flag("merged") {
+    terms.push("is:merged")
+  }
+  for key in ["repo", ..@cli.qualifiers(kind)] {
+    let qualifier = match key {
+      "match" => "in"
+      "owner" => "user"
+      "merged-at" => "merged"
+      "updated" if kind == "repos" => "pushed"
+      _ => key
+    }
+    for term in args.values(key) {
+      let term = if term.contains(" ") { "\"\{term}\"" } else { term }
+      terms.push("\{qualifier}:\{term}")
+    }
+  }
+  guard !terms.is_empty() else {
+    raise Failure("provide a search query or filter")
+  }
+  let endpoint = match kind {
+    "prs" => "issues"
+    "repos" => "repositories"
+    _ => kind
+  }
+  let mut req = @http.Request::get("search/" + endpoint).query(
+    "q",
+    terms.join(" "),
+  )
+  for key in ["sort", "order"] {
+    if args.value(key) is Some(v) {
+      req = req.query(key, v)
+    }
+  }
+  let rows = @ops.collect(self.client, req, args.limit(), envelope="items")
+  self.show(Json::array(rows.map(row => search_fields(row, kind))), fn(row) {
+    match kind {
+      "repos" =>
+        columns(
+          [
+            for key in ["fullName", "description", "visibility", "updatedAt"] => {
+              @ops.text(row, key)
+            }
+          ],
+        )
+      "code" =>
+        columns([
+          @ops.text(@ops.field(row, "repository"), "full_name"),
+          @ops.text(row, "path"),
+        ])
+      "commits" =>
+        columns([
+          @ops.text(@ops.field(row, "repository"), "full_name"),
+          @ops.text(row, "sha"),
+          @ops.text(@ops.field(row, "commit"), "message"),
+        ])
+      _ =>
+        columns([
+          @ops.text(@ops.field(row, "repository"), "nameWithOwner"),
+          @ops.text(row, "number"),
+          @ops.text(row, "state"),
+          @ops.text(row, "title"),
+          names(@ops.field(row, "labels"), "name"),
+          @ops.text(row, "updatedAt"),
+        ])
+    }
+  })
+}

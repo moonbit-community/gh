@@ -1,0 +1,81 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+async fn main {
+  let wasm = @fs.realpath("_build/wasm/release/build/gh.wasm")
+  let work = @fs.realpath(@fs.tmpdir(prefix="moon-gh"))
+  defer @fs.remove(work, recursive=true)
+  let env = {
+    "GH_CONFIG_DIR": work + "/config",
+    "GH_CACHE_DIR": work + "/cache",
+    "GH_REPO": "acme/widgets",
+  }
+  for key in ["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP"] {
+    if @env.get_env_var(key) is Some(value) {
+      env[key] = value
+    }
+  }
+  async fn cli(
+    args : Array[String],
+    status : Int32,
+    stdin : @process.ProcessInput,
+  ) -> String {
+    let result = @process.run(
+      "moonrun",
+      [wasm, "--", ..args],
+      cwd=work,
+      inherit_env=false,
+      extra_env=env,
+      stdin~,
+      stdout=Collect,
+      stderr=Collect,
+      accepted_exit_code=_ => true,
+    )
+    assert_eq(
+      result.exit_code,
+      status,
+      msg=args.join(" ") + "\n" + result.stderr_text(),
+    )
+    if status == 0 {
+      assert_eq(result.stderr_text(), "")
+    } else {
+      assert_false(result.stderr_text().is_empty())
+      assert_eq(result.stdout_text(), "")
+    }
+    result.stdout_text()
+  }
+  assert_true(cli(["--version"], 0, Empty).contains("gh version"))
+  assert_true(cli(["help", "pr", "view"], 0, Empty).contains("--json"))
+  ignore(cli(["pr", "view", "--no-such-option"], 1, Empty))
+  ignore(cli(["repo", "view"], 4, Empty))
+  assert_eq(
+    cli(["browse", "-n", "--actions"], 0, Empty),
+    "https://github.com/acme/widgets/actions\n",
+  )
+  ignore(cli(["config", "set", "git_protocol", "ssh"], 0, Empty))
+  assert_eq(cli(["config", "get", "git_protocol"], 0, Empty), "ssh\n")
+  ignore(cli(["config", "set", "git_protocol", "invalid"], 1, Empty))
+  assert_eq(cli(["config", "get", "git_protocol"], 0, Empty), "ssh\n")
+  let path = work + "/aliases.yml"
+  @fs.write_text(path, "page: browse -n $1\n")
+  ignore(cli(["alias", "import", "-"], 0, FromFile(path)))
+  assert_eq(
+    cli(["page", "42"], 0, Empty),
+    "https://github.com/acme/widgets/issues/42\n",
+  )
+  let cache = work + "/cache/moonx-http"
+  @fs.mkdir(cache, recursive=true)
+  let entry = cache + "/0123456789012345678901234567890123456789012"
+  @fs.write_text(entry, "cached reply")
+  @fs.write_text(cache + "/keep", "unrelated")
+  ignore(cli(["config", "clear-cache"], 0, Empty))
+  assert_false(@fs.exists(entry))
+  assert_eq(@fs.read_text(cache + "/keep"), "unrelated")
+  println("Wasm contract passed")
+}
