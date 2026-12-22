@@ -1,7 +1,9 @@
 import {
+  "cli/gh/internal/host",
   "moonbitlang/core/encoding/base64",
   "moonbitlang/core/env",
   "moonbitlang/core/async/fs",
+  "moonbitlang/core/async",
   "moonbitlang/core/async/stdio",
   "moonbitlang/core/encoding/utf8",
 }

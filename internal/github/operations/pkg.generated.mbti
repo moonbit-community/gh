@@ -12,7 +12,13 @@ pub fn actions_path(@github.Repository) -> String
 
 pub async fn add_item(@github.Client, @json.Json, url? : String, title? : String, body? : String) -> @json.Json
 
+pub async fn agent_request(@github.Client, @mttp_core.Request) -> @github.Reply
+
+pub async fn agent_sessions(@github.Client, Int32) -> Array[@json.Json]
+
 pub async fn assign_projects(@github.Client, @github.Repository, String, Array[String], remove~ : Bool) -> Unit
+
+pub async fn attestation_bundle(@github.Client, @json.Json) -> @json.Json
 
 pub async fn change_discussion(@github.Client, @github.Repository, Int32?, Map[String, @json.Json], category? : String, comment~ : Bool, add~ : Array[String], remove~ : Array[String]) -> String
 
@@ -20,19 +26,21 @@ pub async fn change_metadata(@github.Client, @github.Repository, Int32, String, 
 
 pub async fn checks(@github.Client, @github.Repository, Int32, required~ : Bool) -> Array[@json.Json]
 
-pub async fn collect(@github.Client, @mttp_core.Request, Int32, envelope? : String, keep? : (@json.Json) -> Bool) -> Array[@json.Json]
+pub async fn collect(@github.Client, @mttp_core.Request, Int32, envelope? : String, search_query? : String, keep? : (@json.Json) -> Bool) -> Array[@json.Json]
 
 pub async fn comment(@github.Client, @github.Repository, Int32, String) -> String
 
-pub async fn connection(@github.Client, String, Map[String, @json.Json], Array[String], Int32, keep? : (@json.Json) -> Bool) -> Array[@json.Json]
+pub async fn connection(@github.Client, String, Map[String, @json.Json], Array[String], Int32, keep? : (@json.Json) -> Bool) -> Connection
 
 pub async fn develop(@github.Client, @github.Repository, Int32, target~ : @github.Repository, base? : String, name? : String) -> String
 
 pub async fn diff(@github.Client, @github.Repository, Int32, patch~ : Bool) -> Bytes
 
+pub async fn directory(@github.Client, @github.Repository, String, String) -> @json.Json
+
 pub async fn discussion(@github.Client, @github.Repository, Int32, comments? : Int32, order? : String, after? : String) -> @json.Json
 
-pub async fn discussions(@github.Client, @github.Repository, Int32, state~ : String, category? : String, author? : String, answered~ : Bool, after? : String, sort~ : String, order~ : String, labels~ : Array[String], search? : String) -> Array[@json.Json]
+pub async fn discussions(@github.Client, @github.Repository, Int32, state~ : String, category? : String, author? : String, answered~ : Bool, after? : String, sort~ : String, order~ : String, labels~ : Array[String], search? : String) -> Connection
 
 pub async fn dispatch_workflow(@github.Client, @github.Repository, String, String, @json.Json) -> Unit
 
@@ -78,6 +86,8 @@ pub async fn runs(@github.Client, @github.Repository, Int32, workflow? : String,
 
 pub async fn save_project(@github.Client, Map[String, @json.Json], create~ : Bool) -> @json.Json
 
+pub async fn session_resources(@github.Client, Array[@json.Json]) -> Map[String, @json.Json]
+
 pub fn text(@json.Json, String) -> String
 
 pub async fn update_release(@github.Client, @github.Repository, String, Map[String, @json.Json], create~ : Bool) -> String
@@ -91,8 +101,17 @@ pub async fn workflow_id(@github.Client, @github.Repository, String, all? : Bool
 pub async fn workflows(@github.Client, @github.Repository, Int32, all~ : Bool) -> Array[@json.Json]
 
 // Errors
+pub suberror InvalidQuery {
+  InvalidQuery(String, String)
+}
 
 // Types and methods
+pub struct Connection {
+  nodes : Array[@json.Json]
+  total : @json.Json
+  next : String?
+}
+
 pub(all) enum ProjectChange {
   Copy
   Delete
@@ -111,6 +130,7 @@ pub async fn ProjectChange::submit(Self, @github.Client, Map[String, @json.Json]
 pub(all) enum RunAction {
   Cancel(force~ : Bool)
   Rerun(failed~ : Bool, debug~ : Bool)
+  RerunJob(debug~ : Bool)
   Delete
 }
 pub async fn RunAction::execute(Self, @github.Client, @github.Repository, String) -> Unit

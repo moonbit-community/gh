@@ -1,12 +1,70 @@
 ///|
+let login_options : Array[OptionSpec] = [
+  option("clipboard", "Copy one-time OAuth device code to clipboard", short='c'),
+  option(
+    "git-protocol",
+    "The protocol to use for git operations on this host: {ssh|https}",
+    short='p',
+    value="string",
+  ),
+  option(
+    "hostname",
+    "The hostname of the GitHub instance to authenticate with",
+    short='h',
+    value="string",
+  ),
+  option(
+    "insecure-storage", "Save authentication credentials in plain text instead of credential store",
+  ),
+  option(
+    "scopes",
+    "Additional authentication scopes to request",
+    short='s',
+    value="strings",
+    repeat=true,
+  ),
+  option("skip-ssh-key", "Skip generate/upload SSH key prompt"),
+  option("web", "Open a browser to authenticate", short='w'),
+  option("with-token", "Read token from standard input"),
+]
+
+///|
+let refresh_options : Array[OptionSpec] = [
+  option("clipboard", "Copy one-time OAuth device code to clipboard", short='c'),
+  option(
+    "hostname",
+    "The GitHub host to use for authentication",
+    short='h',
+    value="string",
+  ),
+  option(
+    "insecure-storage", "Save authentication credentials in plain text instead of credential store",
+  ),
+  option(
+    "remove-scopes",
+    "Authentication scopes to remove from gh",
+    short='r',
+    value="strings",
+    repeat=true,
+  ),
+  option(
+    "reset-scopes", "Reset authentication scopes to the default minimum set of scopes",
+  ),
+  option(
+    "scopes",
+    "Additional authentication scopes for gh to have",
+    short='s',
+    value="strings",
+    repeat=true,
+  ),
+]
+
+///|
 fn auth_command(cmd : String) -> @arg.Command {
   let host = @arg.OptionArg("hostname", short='h', about="GitHub hostname")
   let user = @arg.OptionArg("user", short='u', about="Account name")
-  let scopes = @arg.OptionArg("scopes", short='s', action=Append)
-  let insecure = @arg.FlagArg(
-    "insecure-storage",
-    about="Allow plaintext token storage in hosts.yml",
-  )
+  let (login_flags, login) = arguments(login_options)
+  let (refresh_flags, refresh) = arguments(refresh_options)
   @arg.Command(
     cmd,
     about="Manage authentication",
@@ -30,31 +88,14 @@ fn auth_command(cmd : String) -> @arg.Command {
       @arg.Command(
         "login",
         about="Log in using stdin or device authorization (GH_OAUTH_CLIENT_ID)",
-        flags=[
-          @arg.FlagArg("clipboard", short='c'),
-          @arg.FlagArg(
-            "skip-ssh-key",
-            about="Skip the SSH key prompt when using SSH",
-          ),
-          @arg.FlagArg("with-token", conflicts_with=["web", "scopes"]),
-          @arg.FlagArg("web", short='w'),
-          insecure,
-        ],
-        options=[host, scopes, @arg.OptionArg("git-protocol", short='p')],
+        flags=login_flags,
+        options=login,
       ),
       @arg.Command(
         "refresh",
         about="Refresh stored OAuth scopes",
-        flags=[
-          @arg.FlagArg("clipboard", short='c'),
-          @arg.FlagArg("reset-scopes"),
-          insecure,
-        ],
-        options=[
-          host,
-          scopes,
-          @arg.OptionArg("remove-scopes", short='r', action=Append),
-        ],
+        flags=refresh_flags,
+        options=refresh,
       ),
       @arg.Command(
         "setup-git",

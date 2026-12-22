@@ -1,5 +1,6 @@
 ----
 import {
+  "moonbitlang/core/async",
   "moonbitlang/core/async/fs",
   "moonbitlang/core/async/process",
   "moonbitlang/core/env",
@@ -12,6 +13,8 @@ async fn main {
   let work = @fs.realpath(@fs.tmpdir(prefix="moon-gh"))
   defer @fs.remove(work, recursive=true)
   let env = {
+    "HOME": work,
+    "XDG_DATA_HOME": work + "/data",
     "GH_CONFIG_DIR": work + "/config",
     "GH_CACHE_DIR": work + "/cache",
     "GH_REPO": "acme/widgets",
@@ -43,7 +46,11 @@ async fn main {
       msg=args.join(" ") + "\n" + result.stderr_text(),
     )
     if status == 0 {
-      assert_eq(result.stderr_text(), "")
+      if args is ["skill", "install", ..] {
+        assert_true(result.stderr_text().contains("Review the installed files"))
+      } else {
+        assert_eq(result.stderr_text(), "")
+      }
     } else {
       assert_false(result.stderr_text().is_empty())
       assert_eq(result.stdout_text(), "")
@@ -70,21 +77,15 @@ async fn main {
   ignore(cli(["config", "set", "editor", "vim"], 0, Empty))
   assert_eq(cli(["config", "get", "editor"], 0, Empty), "vim\n")
   env["GH_TOKEN"] = "test"
-  assert_eq(
-    cli(["browse", "-n", "--actions"], 0, Empty),
-    "https://github.com/acme/widgets/actions\n",
-  )
+  assert_eq(cli(["auth", "token"], 0, Empty), "test\n")
   ignore(cli(["config", "set", "git_protocol", "ssh"], 0, Empty))
   assert_eq(cli(["config", "get", "git_protocol"], 0, Empty), "ssh\n")
   ignore(cli(["config", "set", "git_protocol", "invalid"], 1, Empty))
   assert_eq(cli(["config", "get", "git_protocol"], 0, Empty), "ssh\n")
   let path = work + "/aliases.yml"
-  @fs.write_text(path, "page: browse -n $1\n")
+  @fs.write_text(path, "setting: config get $1\n")
   ignore(cli(["alias", "import", "-"], 0, FromFile(path)))
-  assert_eq(
-    cli(["page", "42"], 0, Empty),
-    "https://github.com/acme/widgets/issues/42\n",
-  )
+  assert_eq(cli(["setting", "git_protocol"], 0, Empty), "ssh\n")
   let cache = work + "/cache/moonx-http"
   @fs.mkdir(cache, recursive=true)
   let entry = cache + "/0123456789012345678901234567890123456789012"
@@ -93,5 +94,41 @@ async fn main {
   ignore(cli(["config", "clear-cache"], 0, Empty))
   assert_false(@fs.exists(entry))
   assert_eq(@fs.read_text(cache + "/keep"), "unrelated")
+  @fs.mkdir(work + "/sample")
+  @fs.write_text(
+    work + "/sample/SKILL.md",
+    "---\nname: sample\ndescription: Example\n---\ntext\n",
+  )
+  @fs.write_text(work + "/sample/notes", "original")
+  let install = [
+    "skill", "install", "sample", "sample", "--from-local", "--dir", "installed",
+  ]
+  ignore(cli(install, 0, Empty))
+  assert_eq(
+    cli(
+      ["skill", "list", "--dir", "installed", "--json", "skillName"],
+      0,
+      Empty,
+    ),
+    "[{\"skillName\":\"sample\"}]\n",
+  )
+  let notes = work + "/installed/sample/notes"
+  @fs.write_text(work + "/sample/notes", "changed")
+  ignore(cli(install, 1, Empty))
+  assert_eq(@fs.read_text(notes), "original")
+  ignore(cli([..install, "--force"], 0, Empty))
+  assert_eq(@fs.read_text(notes), "changed")
+  @fs.mkdir(work + "/installed/sample/.git")
+  ignore(cli([..install, "--force"], 1, Empty))
+  assert_true(@fs.exists(work + "/installed/sample/.git"))
+  // Windows runners may not have the privilege to create directory symlinks.
+  if !(@async.platform is Windows) {
+    ignore(cli(["extension", "create", "gh-sample"], 0, Empty))
+    ignore(cli(["extension", "install", "./gh-sample"], 0, Empty))
+    assert_eq(cli(["sample"], 0, Empty), "Hello from gh-sample\n")
+    ignore(cli(["extension", "remove", "sample"], 0, Empty))
+    assert_true(@fs.exists(work + "/gh-sample/gh-sample.mbtx"))
+    assert_false(@fs.exists(work + "/data/gh/extensions/gh-sample"))
+  }
   println("Wasm contract passed")
 }

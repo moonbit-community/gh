@@ -49,7 +49,7 @@ pub async fn issue_branches(
     vars,
     ["repository", "issue", "linkedBranches"],
     1000,
-  )
+  ).nodes
 }
 
 ///|

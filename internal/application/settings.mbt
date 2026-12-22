@@ -6,7 +6,8 @@ async fn Application::settings(
   let action = args.action
   if args.command is Config {
     if action == "clear-cache" {
-      return (self.cache.clear)()
+      (self.cache.clear)()
+      return self.io.print("✓ Cleared the cache\n")
     }
     let host = args.value("host").map(@github.hostname)
     if action == "set" {
@@ -29,7 +30,11 @@ async fn Application::settings(
     return
   }
   if action == "list" {
-    for name, command in self.config.aliases() {
+    let aliases = self.config.aliases()
+    let names = aliases.keys().collect()
+    names.sort_by(String::lexical_compare)
+    for name in names {
+      let command = aliases[name]
       self.io.print("\{name}: \{command}\n")
     }
     return

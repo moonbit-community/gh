@@ -211,10 +211,14 @@ async test "verification never accepts an absent or malformed signature" {
       ok({ "attestations": [] }),
       ok({ "attestations": [{ "bundle": {} }] }),
     ] {
-    let r = invoke(["release", "verify", "v1"], replies=[ref_data, response])
-    assert_eq(r.code, 1)
-    assert_true(r.stdout.is_empty())
-    assert_true(r.requests[1].request.url.contains("predicate_type=release"))
+    for line in ["release verify v1", "release verify-asset v1 file.txt"] {
+      let r = invoke(argv(line), files={ "file.txt": b"example" }, replies=[
+        ref_data, response,
+      ])
+      assert_eq(r.code, 1)
+      assert_true(r.stdout.is_empty())
+      assert_true(r.requests[1].request.url.contains("predicate_type=release"))
+    }
   }
 }
 

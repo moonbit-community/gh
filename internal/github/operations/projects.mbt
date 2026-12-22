@@ -39,7 +39,7 @@ pub async fn projects(
     ["node", "projectsV2"],
     count,
     keep=row => closed || row is { "closed": false, .. },
-  )
+  ).nodes
 }
 
 ///|
@@ -96,7 +96,7 @@ pub async fn project_rows(
     $|    \{key}(first:$first,after:$after\{argument}) {pageInfo {hasNextPage endCursor} nodes {\{selection}}}
     $|  }}
     $|}
-  connection(client, query, vars, ["node", key], count)
+  connection(client, query, vars, ["node", key], count).nodes
 }
 
 ///|

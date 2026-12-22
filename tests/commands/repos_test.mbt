@@ -94,3 +94,45 @@ async test "release field names, draft state and search results" {
     @json.parse(search.text()) == [{ "fullName": "o/r", "isFork": false }],
   )
 }
+
+///|
+async test "browse checks the repo before printing URLs and opens the browser directly" {
+  let args = ["browse", "-n", "--actions"]
+  let found = invoke(args, replies=[@testing.Canned::bytes(200)])
+  assert_eq(found.code, 0, msg=found.stderr)
+  assert_eq(found.requests[0].request.meth.to_string(), "HEAD")
+  assert_eq(
+    found.requests[0].request.url,
+    "https://api.github.com/repos/acme/widgets",
+  )
+  assert_eq(found.text(), "https://github.com/acme/widgets/actions\n")
+  let missing = invoke(args, replies=[@testing.Canned::bytes(404)])
+  assert_eq(missing.code, 1)
+  assert_true(missing.stdout.is_empty())
+  let browser = []
+  let open = invoke(["browse", "42"], browser~)
+  assert_eq(open.code, 0, msg=open.stderr)
+  assert_eq(browser, ["https://github.com/acme/widgets/issues/42"])
+}
+
+///|
+async test "browse path selection uses the remote default branch and escapes line anchors" {
+  let info = ok({ "full_name": "acme/widgets", "default_branch": "stable" })
+  let exists = @testing.Canned::bytes(200)
+  let r = invoke(["browse", "-n", "docs/file name.md:2-5"], replies=[
+    info, exists,
+  ])
+  assert_eq(r.code, 0, msg=r.stderr)
+  assert_eq(
+    r.text(),
+    "https://github.com/acme/widgets/blob/stable/docs/file%20name.md?plain=1#L2-L5\n",
+  )
+  let commit = invoke(["browse", "docs", "--commit=abcdef1", "-n"], replies=[
+    exists,
+  ])
+  assert_eq(commit.code, 0, msg=commit.stderr)
+  assert_eq(
+    commit.text(),
+    "https://github.com/acme/widgets/tree/abcdef1/docs\n",
+  )
+}

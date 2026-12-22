@@ -44,21 +44,7 @@ pub async fn verify_release(
   let items = collect(client, req, 100, envelope="attestations")
   let mut selected = None
   for item in items {
-    let bundle = match item {
-      { "bundle": Object(obj), .. } => Json::object(obj)
-      { "bundle_url": String(url), .. } => {
-        let reply = client.public_download(url)
-        client.check(reply)
-        let raw = @snappy.decompress_raw(
-          reply.bytes,
-          max_output=10 * 1024 * 1024,
-        ) catch {
-          _ => raise Failure("invalid compressed release bundle")
-        }
-        @json.parse(@utf8.decode(raw))
-      }
-      _ => raise Failure("missing release attestation bundle")
-    }
+    let bundle = attestation_bundle(client, item)
     if release_candidate(bundle, tag) is Some(candidate) {
       guard selected is None else {
         raise Failure("duplicate release attestations")
@@ -111,5 +97,21 @@ pub async fn verify_release(
   {
     "attestation": { "bundle": bundle, "bundle_url": "", "initiator": "" },
     "verificationResult": { "statement": payload },
+  }
+}
+
+///|
+pub async fn attestation_bundle(client : @github.Client, item : Json) -> Json {
+  match item {
+    { "bundle": Object(obj), .. } => Json::object(obj)
+    { "bundle_url": String(url), .. } => {
+      let reply = client.public_download(url)
+      client.check(reply)
+      let raw = @snappy.decompress_raw(reply.bytes, max_output=10 * 1024 * 1024) catch {
+        _ => raise Failure("invalid compressed release bundle")
+      }
+      @json.parse(@utf8.decode(raw))
+    }
+    _ => raise Failure("missing attestation bundle")
   }
 }

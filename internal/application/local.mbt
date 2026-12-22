@@ -1,39 +1,98 @@
 ///|
-async fn Application::browse(
-  self : Application,
-  repo : @github.Repository,
-  args : @cli.Arguments,
-) -> Unit {
+async fn Context::browse(self : Context) -> Unit {
+  let args = self.args
+  let repo = self.repository()
   let base = "https://\{repo.host}/\{repo.slug()}"
-  let mut url = base
-  for name in ["actions", "projects", "releases", "settings", "wiki"] {
-    if args.flag(name) {
-      url = base + "/" + name
-    }
+  let target = args.value("target").unwrap_or("")
+  let revision = match args.value("branch") {
+    None => args.value("commit")
+    branch => branch
   }
-  if args.value("commit") is Some(sha) {
-    url = base + "/commit/" + @http.percent_encode(sha)
-  } else if args.value("target") is Some(target) {
-    if target =~ re"^[0-9]+$" {
-      url = base + "/issues/" + target
-    } else if target =~ re"^[0-9a-fA-F]{7,40}$" {
-      url = base + "/commit/" + target
-    } else {
-      let branch = match args.value("branch") {
-        Some(branch) => branch
-        None => self.io.current_branch() catch { _ => "HEAD" }
+  let section = ["actions", "projects", "releases", "settings", "wiki"]
+    .iter()
+    .find_first(key => args.flag(key))
+  let url = if section is Some(page) {
+    base + "/" + page
+  } else if revision is None && target =~ re"^#?[0-9]+$" {
+    base + "/issues/" + target.trim_start(chars="#").to_owned()
+  } else if revision is None && target =~ re"^[0-9a-f]{7,64}$" {
+    base + "/commit/" + target
+  } else if target.is_empty() && revision is None {
+    base
+  } else {
+    let ref_name = match revision {
+      Some(value) => value
+      None => {
+        let info = @ops.repository(self.client, repo)
+        guard info is { "default_branch": String(branch), .. } else {
+          raise Failure("missing default branch")
+        }
+        branch
       }
-      let kind = if args.flag("blame") { "blame" } else { "blob" }
-      url = "\{base}/\{kind}/\{@http.percent_encode_path(branch)}/\{@http.percent_encode_path(target)}"
     }
-  } else if args.value("branch") is Some(branch) {
-    url = base + "/tree/" + @http.percent_encode_path(branch)
+    let (file, fragment) = browse_file(target)
+    let path = if file.is_empty() {
+      ""
+    } else {
+      "/" + @http.percent_encode_path(file)
+    }
+    let (kind, suffix) = if args.flag("blame") {
+      ("blame", fragment)
+    } else if !fragment.is_empty() {
+      ("blob", "?plain=1" + fragment)
+    } else {
+      ("tree", "")
+    }
+    base +
+    "/" +
+    kind +
+    "/" +
+    @http.percent_encode_path(ref_name) +
+    path +
+    suffix
   }
   if args.flag("no-browser") {
-    self.io.print(url + "\n")
+    let reply = self.client.send(
+      @http.Request::new(Head, "repos/" + repo.slug()),
+    )
+    if reply.status == 404 {
+      let path = url.before("?").unwrap_or(url[:])
+      raise Diagnostic(
+        path.before("#").unwrap_or(path).to_owned() + " doesn't exist",
+      )
+    }
+    self.client.check(reply)
+    self.app.io.print(url + "\n")
   } else {
-    (self.io.open_url)(url)
+    (self.app.io.open_url)(url)
   }
+}
+
+///|
+fn browse_file(target : String) -> (String, String) raise {
+  let (file, fragment) = match target.split_once(":") {
+    None => (target[:], "")
+    Some((file, range_)) => {
+      guard range_ =~ re"^[0-9]+(-[0-9]+)?$" else {
+        raise Diagnostic(
+          "invalid file argument: " + Json::string(target).stringify(),
+        )
+      }
+      let lines = [
+        for v in range_.split("-") => @string.parse_int(v.to_owned())
+      ]
+      let start = lines[0]
+      let fragment = if start == 0 {
+        ""
+      } else if lines is [_, end] && end > 0 && end != start {
+        "#L\{start}-L\{end}"
+      } else {
+        "#L\{start}"
+      }
+      (file, fragment)
+    }
+  }
+  (file.trim_start(chars="/").to_owned(), fragment)
 }
 
 ///|

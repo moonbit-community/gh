@@ -178,3 +178,22 @@ pub async fn Client::graphql(
   }
   data
 }
+
+///|
+/// The Copilot endpoint comes from the signed-in viewer. Constrain the
+/// destination separately from normal REST requests and never follow redirects.
+pub async fn Client::copilot(self : Client) -> Client {
+  guard self.host == "github.com" else {
+    raise Failure("agent tasks require GitHub.com")
+  }
+  let data = self.graphql(
+    "query CopilotEndpoints { viewer { copilotEndpoints { api } } }",
+    {},
+  )
+  guard data
+    is { "viewer": { "copilotEndpoints": { "api": String(url), .. }, .. }, .. } &&
+    url.trim_end(chars="/") =~ re"^https://api(\.(business|individual|enterprise))?\.githubcopilot\.com$" else {
+    raise Failure("invalid Copilot API origin")
+  }
+  { ..self, origin: url.trim_end(chars="/").to_owned(), }
+}

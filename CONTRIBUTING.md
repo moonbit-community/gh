@@ -50,7 +50,53 @@ moon info
 moon fmt
 moon fmt --check
 moon fmt --check tests/wasm_contract.mbtx
+moon fmt --check tests/compare.mbtx
 ```
 
 Review the generated interfaces when changing package boundaries. Use
 `moon run . -- COMMAND` to exercise the local checkout.
+
+## Comparing behavior with GitHub CLI
+
+Build the release Wasm first. Set `GH_REFERENCE` to the absolute path of the
+[official gh 2.102.0 executable](https://github.com/cli/cli/releases/tag/v2.102.0)
+for the host platform.
+
+```sh
+export GH_REFERENCE=/path/to/gh
+moonx tests/compare.mbtx
+moon test tests/commands/reference_test.mbt
+```
+
+The first command creates separate temporary homes for both clients. It
+compares exit status and both output streams, including the signed-out
+path for every leaf command. It compares JSON as data and checks key
+markers for shell completion and license output. The second command
+compares REST operations, request bodies and piped output. The reference
+client uses a loopback proxy with synthetic credentials and responses.
+The proxy never forwards requests. Without `GH_REFERENCE`, `moon test`
+still checks the MoonBit implementation against the fixtures.
+
+With `GH_TOKEN` set, run `GH_COMPARE_LIVE=1 moonx tests/compare.mbtx` for
+read-only checks against public repositories. The script also compares a
+downloaded asset and verifies its signed release. It logs retries for
+transport errors. Rapidly changing lists can differ between requests.
+
+## Integration boundaries
+
+- Codespace management uses GitHub REST. Port management uses a separate,
+  scoped token for the hosted Dev Tunnels origin. SSH, SCP, logs, Jupyter,
+  rebuild and port forwarding need the [Codespaces relay](https://github.com/cli/cli/blob/v2.102.0/internal/codespaces/connection/connection.go)
+  and [Dev Tunnels SSH channels](https://github.com/microsoft/dev-tunnels/blob/v0.2.0/go/tunnels/client.go).
+  [moonbit_openssh 0.2.4](https://github.com/riantr/moonbit_openssh)
+  requires a host socket adapter on Wasm. MoonX does not provide that
+  adapter. These commands report the missing relay explicitly.
+- Attestation verification uses Sigstore with SHA-256 file digests.
+  `trusted-root` reads the bundled roots. It does not refresh TUF metadata
+  or fetch OCI attestations.
+- Extension installation supports Git and local scripts, including MoonBit
+  scripts. Copilot launches an installed CLI. Precompiled extension downloads
+  and automatic Copilot installation are outside this implementation.
+- Tests cover noninteractive output and isolated skill directories. Interactive
+  menus, multi-agent skill discovery and extension browsing have limited
+  support. Use a disposable checkout for manual installation tests.

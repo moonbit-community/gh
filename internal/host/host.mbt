@@ -1,6 +1,13 @@
 ///|
 pub(all) struct Host {
   env : (String) -> String?
+  read_line : async () -> String?
+  execute : async (String, Array[String]) -> Int32
+  install : async (String, Map[String, Bytes], Bool) -> Unit
+  realpath : async (String) -> String
+  entries : async (String) -> Array[(String, Entry)]
+  remove : async (String) -> Unit
+  link : async (String, String) -> Unit
   shell : async (String, Array[String]) -> Int32
   clipboard : async (String) -> Unit
   edit : async (String, String) -> String
@@ -22,4 +29,12 @@ pub async fn Host::print(self : Host, text : String) -> Unit {
 ///|
 pub async fn Host::current_branch(self : Host) -> String {
   (self.git)(["symbolic-ref", "--quiet", "--short", "HEAD"])
+}
+
+///|
+#derive(Eq)
+pub(all) enum Entry {
+  File
+  Folder
+  Link
 }

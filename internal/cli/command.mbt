@@ -1,8 +1,15 @@
 ///|
-const VERSION = "gh version 0.1.3 (MoonBit)"
+const VERSION = "gh version 0.1.4 (MoonBit)"
 
 ///|
 pub(all) enum Command {
+  AgentTask
+  Attestation
+  Codespace
+  Copilot
+  Extension
+  Preview
+  Skill
   Auth
   Config
   Alias
@@ -59,6 +66,12 @@ let commands : Map[String, (Target, (String) -> @arg.Command, Category, String)]
     Core,
     "Open repositories, issues, pull requests, and more in the browser",
   ),
+  "codespace": (
+    Execute(Codespace),
+    codespace_command,
+    Core,
+    "Connect to and manage codespaces",
+  ),
   "discussion": (
     Execute(Discussion),
     discussion_command,
@@ -77,6 +90,12 @@ let commands : Map[String, (Target, (String) -> @arg.Command, Category, String)]
   ),
   "release": (Execute(Release), release_command, Core, "Manage releases"),
   "repo": (Execute(Repo), repo_command, Core, "Manage repositories"),
+  "skill": (
+    Execute(Skill),
+    skill_command,
+    Core,
+    "Install and manage agent skills (preview)",
+  ),
   "cache": (
     Execute(Cache),
     cache_command,
@@ -95,6 +114,12 @@ let commands : Map[String, (Target, (String) -> @arg.Command, Category, String)]
     Actions,
     "View details about GitHub Actions workflows",
   ),
+  "agent-task": (
+    Execute(AgentTask),
+    agent_command,
+    Additional,
+    "Work with agent tasks (preview)",
+  ),
   "alias": (
     Execute(Alias),
     alias_command,
@@ -106,6 +131,12 @@ let commands : Map[String, (Target, (String) -> @arg.Command, Category, String)]
     api_command,
     Additional,
     "Make an authenticated GitHub API request",
+  ),
+  "attestation": (
+    Execute(Attestation),
+    attestation_command,
+    Additional,
+    "Work with artifact attestations",
   ),
   "completion": (
     Completion,
@@ -123,6 +154,18 @@ let commands : Map[String, (Target, (String) -> @arg.Command, Category, String)]
     Additional,
     "Manage configuration for gh",
   ),
+  "copilot": (
+    Execute(Copilot),
+    copilot_command,
+    Additional,
+    "Run the GitHub Copilot CLI (preview)",
+  ),
+  "extension": (
+    Execute(Extension),
+    extension_command,
+    Additional,
+    "Manage gh extensions",
+  ),
   "gpg-key": (Execute(GpgKey), key_command, Additional, "Manage GPG keys"),
   "label": (Execute(Label), label_command, Additional, "Manage labels"),
   "licenses": (
@@ -130,6 +173,12 @@ let commands : Map[String, (Target, (String) -> @arg.Command, Category, String)]
     name => @arg.Command(name, about="Show third-party license information"),
     Additional,
     "View third-party license information",
+  ),
+  "preview": (
+    Execute(Preview),
+    preview_command,
+    Additional,
+    "Execute previews for gh features",
   ),
   "ruleset": (
     Execute(Ruleset),

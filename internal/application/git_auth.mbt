@@ -13,7 +13,11 @@ async fn Application::setup_git(
     }
     keys
   }
-  guard !hosts.is_empty() else { raise Failure("no authenticated hosts") }
+  guard !hosts.is_empty() else {
+    raise Diagnostic(
+      "You are not logged into any GitHub hosts. Run gh auth login to authenticate.",
+    )
+  }
   for name in hosts {
     let name = @github.hostname(name)
     guard args.flag("force") ||

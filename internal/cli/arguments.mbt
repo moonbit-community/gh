@@ -28,6 +28,7 @@ pub struct Arguments {
   nested : String
   repository : String?
   priv matches : @arg.Matches
+  priv full_help : Bool
 }
 
 ///|
@@ -63,8 +64,23 @@ pub fn positive(input : String, name : String) -> Int32 raise {
 }
 
 ///|
+pub suberror UsageError {
+  UsageError(String)
+}
+
+///|
 pub fn Arguments::limit(self : Arguments) -> Int32 raise {
-  positive(self.value("limit").unwrap_or("30"), "limit")
+  let value = self.value("limit").unwrap_or("30")
+  positive(value, "limit") catch {
+    _ => {
+      let (prefix, path) = match self.command {
+        Pull => ("invalid value for --limit: ", "pr list")
+        Issue => ("invalid limit: ", "issue list")
+        _ => ("invalid limit: ", "")
+      }
+      raise UsageError(flag_error(prefix + value, path, self.full_help))
+    }
+  }
 }
 
 ///|
@@ -75,4 +91,68 @@ pub fn Arguments::csv(self : Arguments, name : String) -> Array[String] {
   .flat_map(s => s.split(","))
   .map(s => s.trim().to_owned())
   .collect()
+}
+
+///|
+/// Validate combinations that affect the command's usage text before
+/// resolving a checkout, looking up credentials or opening files.
+fn Arguments::outcome(self : Arguments) -> Outcome {
+  match (self.command, self.action) {
+    (Auth, "login") if self.flag("with-token") =>
+      for key in ["web", "scopes"] {
+        if self.flag(key) || self.value(key) is Some(_) {
+          return usage_error(
+            "specify only one of `--\{key}` or `--with-token`",
+            "auth login",
+            login_options,
+          )
+        }
+      }
+    (Auth, "refresh") if self.value("hostname") is None =>
+      return usage_error(
+        "--hostname required when not running interactively", "auth refresh", refresh_options,
+      )
+    (Release, "download") => {
+      let error = if self.value("tag") is None &&
+        self.value("pattern") is None &&
+        self.value("archive") is None {
+        Some(
+          "`--pattern` or `--archive` is required when downloading the latest release",
+        )
+      } else if self.flag("clobber") && self.flag("skip-existing") {
+        Some("specify only one of `--clobber` or `--skip-existing`")
+      } else if self.value("dir") is Some(_) && self.value("output") is Some(_) {
+        Some("specify only one of `--dir` or `--output`")
+      } else if self.value("archive") is Some(_) &&
+        self.value("pattern") is Some(_) {
+        Some("specify only one of '--pattern' or '--archive'")
+      } else {
+        None
+      }
+      if error is Some(msg) {
+        return usage_error(msg, "release download [<tag>]", download_options)
+      }
+    }
+    (Attestation, "trusted-root") => {
+      let url = self.value("tuf-url")
+      let root = self.value("tuf-root")
+      if (url is None) != (root is None) {
+        let key = if url is None { "tuf-url" } else { "tuf-root" }
+        return Invalid(
+          "if any flags in the group [tuf-url tuf-root] are set they must all be set; missing [\{key}]\n",
+        )
+      }
+    }
+    (Skill, "search") if self.values("args").is_empty() =>
+      return usage_error(
+        "cannot search: query argument required", "skill search <query>", skill_search_options,
+      )
+    (Skill, "publish") if self.flag("fix") && self.flag("dry-run") =>
+      return usage_error(
+        "specify only one of `--fix` or `--dry-run`", "skill publish [<directory>]",
+        publish_options,
+      )
+    _ => ()
+  }
+  Execute(self)
 }

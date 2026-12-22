@@ -5,6 +5,7 @@ pub async fn collect(
   first : @http.Request,
   limit : Int32,
   envelope? : String,
+  search_query? : String,
   keep~ : (Json) -> Bool = _ => true,
 ) -> Array[Json] {
   let rows = []
@@ -14,6 +15,12 @@ pub async fn collect(
     guard !seen.contains(request.url) else { raise Failure("pagination cycle") }
     seen[request.url] = true
     let reply = client.send(request)
+    if reply.status == 422 &&
+      search_query is Some(query) &&
+      (reply.json() catch { _ => Json::null() })
+      is { "errors": [{ "message": String(detail), .. }, ..], .. } {
+      raise InvalidQuery(client.redact(query), client.redact(detail))
+    }
     client.check(reply)
     let body = reply.json()
     let page = if envelope is Some(key) { field(body, key) } else { body }
@@ -58,4 +65,9 @@ pub fn url(data : Json) -> String raise {
     raise Failure("missing URL in GitHub response")
   }
   url
+}
+
+///|
+pub suberror InvalidQuery {
+  InvalidQuery(String, String)
 }

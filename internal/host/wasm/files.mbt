@@ -72,3 +72,80 @@ async fn replace_file(path : String, bytes : Bytes) -> Unit {
     }
   }
 }
+
+///|
+pub async fn entries(path : String) -> Array[(String, @host.Entry)] {
+  if !@fs.exists(path) {
+    return []
+  }
+  let names = @fs.readdir(path)
+  names.sort_by(String::lexical_compare)
+  let result = []
+  for name in names {
+    match @fs.kind(path + "/" + name, follow_symlink=false) {
+      Regular => result.push((name, @host.File))
+      Directory => result.push((name, @host.Folder))
+      SymLink => result.push((name, @host.Link))
+      _ => ()
+    }
+  }
+  result
+}
+
+///|
+pub async fn link(source : String, dest : String) -> Unit {
+  @fs.symlink(target=@fs.realpath(source), dest)
+}
+
+///|
+pub async fn read_line() -> String? {
+  let line = @stdio.stdin.read_until(b"\n")
+  line.map(bytes => @utf8.decode(bytes).trim_end(chars="\r\n").to_owned())
+}
+
+///|
+/// Build the entire directory on the destination filesystem. An interrupted
+/// download should never leave a half-written SKILL.md in an agent's path.
+pub async fn install(
+  dest : String,
+  files : Map[String, Bytes],
+  replace : Bool,
+) -> Unit {
+  let suffix = @base64.encode(
+    @env.rand(12).unwrap_or_error(Failure("no random source")),
+    url_safe=true,
+  )
+  let stage = dest + ".new-" + suffix
+  let old = dest + ".old-" + suffix
+  @fs.mkdir(stage, permission=0o700)
+  errdefer @fs.remove(stage, recursive=true, allow_missing=true)
+  for name, data in files {
+    guard name.split("/").collect() is [.. parents, file] else {
+      raise Failure("empty skill path")
+    }
+    let mut dir = stage
+    for parent in parents {
+      dir = dir + "/" + parent.to_owned()
+      create_directory(dir)
+    }
+    @fs.write_binary(dir + "/" + file.to_owned(), data, create_mode=CreateNew)
+  }
+  if @fs.exists(dest) {
+    guard replace &&
+      @fs.kind(dest, follow_symlink=false) is Directory &&
+      !@fs.exists(dest + "/.git") &&
+      @fs.kind(dest + "/SKILL.md", follow_symlink=false) is Regular else {
+      raise Failure("refusing to replace " + dest)
+    }
+    @fs.rename(dest, old, replace=false)
+    {
+      errdefer @async.protect_from_cancel(() => {
+        @fs.rename(old, dest, replace=false)
+      })
+      @fs.rename(stage, dest, replace=false)
+    }
+    @fs.remove(old, recursive=true)
+  } else {
+    @fs.rename(stage, dest, replace=false)
+  }
+}

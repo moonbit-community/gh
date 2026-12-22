@@ -103,14 +103,12 @@ async fn Context::runs(self : Context, action : String) -> Unit {
     guard j =~ re"^[1-9][0-9]*$" else { raise Failure("invalid job ID") }
     let path = "\{@ops.actions_path(repo)}/jobs/\{j}"
     if action == "rerun" {
-      ignore(
-        self.client.request(
-          @http.Request::post(path + "/rerun").body_json({
-            "enable_debug_logging": Json::boolean(args.flag("debug")),
-          }),
-        ),
+      return @ops.RunAction::execute(
+        RerunJob(debug=args.flag("debug")),
+        self.client,
+        repo,
+        j,
       )
-      return
     }
     let job = self.client.request(@http.Request::get(path))
     if args.flag("web") {
@@ -152,7 +150,17 @@ async fn Context::runs(self : Context, action : String) -> Unit {
     _ => None
   }
   if change is Some(change) {
-    return change.execute(self.client, repo, id)
+    change.execute(self.client, repo, id)
+    match change {
+      Cancel(force~) => {
+        let verb = if force { "force cancel" } else { "cancel" }
+        self.app.io.print("✓ Request to \{verb} workflow \{id} submitted.\n")
+      }
+      Delete =>
+        self.app.io.print("✓ Request to delete workflow run submitted.\n")
+      Rerun(..) | RerunJob(..) => ()
+    }
+    return
   }
   let attempt = args
     .value("attempt")

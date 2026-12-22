@@ -33,6 +33,7 @@ async fn invoke(
   cache~ : Map[String, String] = Map([]),
   config? : Map[String, String],
   browser? : Array[String],
+  programs? : Array[Array[String]],
   git? : Array[Array[String]],
 ) -> ResultCapture {
   let backend = @testing.BackendStub::new()
@@ -69,6 +70,45 @@ async fn invoke(
           fail("missing file")
         }
       },
+      read_line: () => {
+        if input.is_empty() {
+          None
+        } else {
+          Some(@utf8.decode(input))
+        }
+      },
+      execute: (bin, args) => {
+        guard programs is Some(calls) else { fail("unexpected program") }
+        calls.push([bin, ..args])
+        0
+      },
+      install: (dir, items, force) => {
+        guard files is Some(store) else { fail("unexpected install") }
+        for key, data in items {
+          if !force && store.contains(dir + "/" + key) {
+            fail("already installed")
+          }
+          store[dir + "/" + key] = data
+        }
+      },
+      realpath: path => path,
+      entries: path => {
+        let entries : Map[String, @host.Entry] = Map([])
+        if files is Some(files) {
+          for key, _ in files {
+            if key.strip_prefix(path + "/") is Some(rest) {
+              if rest.split_once("/") is Some((folder, _)) {
+                entries[folder.to_owned()] = Folder
+              } else {
+                entries[rest.to_owned()] = File
+              }
+            }
+          }
+        }
+        entries.iter().collect()
+      },
+      remove: _ => fail("unexpected removal"),
+      link: (_, _) => fail("unexpected link"),
       shell: (_, _) => fail("unexpected shell"),
       clipboard: _ => fail("unexpected clipboard"),
       edit: (_, _) => fail("unexpected editor"),
@@ -82,6 +122,8 @@ async fn invoke(
             ["symbolic-ref", ..] => "fix/docs"
             ["check-ref-format", ..] => ""
             ["log", ..] => "Fix docs\u0000Fix links\n\u0000"
+            ["config", "--local", "--get-regexp", _] =>
+              "remote.origin.gh-resolved base"
             ["remote", "get-url", "origin"] => "git@github.com:org/local.git"
             _ => fail("unexpected git call")
           }
@@ -130,4 +172,14 @@ fn page(data : Json, url : String) -> @testing.Canned {
     body=@utf8.encode(data.stringify()),
     headers=@http.Headers::of([("Link", "<\{url}>; rel=\"next\"")]),
   )
+}
+
+///|
+fn argv(line : String) -> Array[String] {
+  line.split(" ").map(s => s.to_owned()).collect()
+}
+
+///|
+fn graph(data : Json) -> @testing.Canned {
+  ok({ "data": data })
 }

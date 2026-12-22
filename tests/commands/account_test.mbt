@@ -90,6 +90,33 @@ async test "device OAuth checks the verification host and waits for authorizatio
   )
   assert_false(r.stderr.contains("device-fixture"))
   assert_false(r.stderr.contains("new-token"))
+  let refresh = invoke(
+    [
+      "auth", "refresh", "--hostname", "github.com", "--insecure-storage", "--remove-scopes",
+      "workflow", "--scopes", "project",
+    ],
+    env~,
+    config~,
+    browser~,
+    replies=[
+      @testing.Canned::bytes(
+        200,
+        headers=@http.Headers::of([("X-OAuth-Scopes", "workflow, read:user")]),
+      ),
+      response("github.com"),
+      ok({ "access_token": "refreshed-token" }),
+      ok({ "login": "alice" }),
+    ],
+  )
+  assert_eq(refresh.code, 0, msg=refresh.stderr)
+  let scopes = @utf8.decode(refresh.requests[1].body.unwrap())
+  assert_true(
+    scopes.contains("project") &&
+    scopes.contains("read") &&
+    !scopes.contains("workflow"),
+  )
+  assert_true(config["hosts.yml"].contains("refreshed-token"))
+  assert_false(refresh.stderr.contains("refreshed-token"))
 }
 
 ///|

@@ -10,19 +10,41 @@ fn content_fields(row : Json) -> Json {
 async fn Context::contents(self : Context, action : String) -> Unit {
   let args = self.args
   let path = args.value("path").unwrap_or("").trim_start(chars="/")
+  if action == "read-dir" {
+    let repo = self.repository()
+    let data = @ops.directory(
+      self.client,
+      repo,
+      path.to_owned(),
+      args.value("ref").unwrap_or("HEAD"),
+    )
+    guard data is Object(tree) && tree.get("entries") is Some(Array(items)) else {
+      raise Failure("missing directory entries")
+    }
+    let keys = args.csv("json")
+    if !keys.is_empty() {
+      tree["entries"] = Json::array(items.map(row => select_fields(row, keys)))
+      return self.app.json(data, output_filter(args))
+    }
+    if items.is_empty() {
+      let location = repo.slug() +
+        (if path.is_empty() { "" } else { "/" + path.to_owned() })
+      return (self.app.io.stderr)("No entries found in " + location + "\n")
+    }
+    return self.show(Json::array(items), row => {
+      columns(
+        [
+          for key in ["type", "name", "modeOctal", "size"] => {
+            @ops.text(row, key)
+          }
+        ],
+      )
+    })
+  }
   let endpoint = "repos/\{self.repository().slug()}/contents/\{@http.percent_encode_path(path.to_owned())}"
   let mut req = @http.Request::get(endpoint)
   if args.value("ref") is Some(branch) {
     req = req.query("ref", branch)
-  }
-  if action == "read-dir" {
-    guard self.client.request(req) is Array(items) else {
-      raise Failure("expected directory")
-    }
-    return self.show(Json::array(items.map(content_fields)), item => {
-      @ops.text(item, "name") +
-      (if item is { "type": "dir", .. } { "/" } else { "" })
-    })
   }
   if args.value("json") is Some(_) {
     let row = self.client.request(req)

@@ -62,7 +62,25 @@ async fn Context::keys(self : Context, action : String) -> Unit {
       )
     }
     _ => {
-      let id = args.required("id")
+      let key = args.required("id")
+      let id = if gpg {
+        let rows = @ops.collect(
+          self.client,
+          @http.Request::get(endpoint),
+          @int.MAX_VALUE,
+        )
+        guard rows.iter().find_first(row => @ops.text(row, "key_id") == key)
+          is Some(row) else {
+          raise Failure(
+            "unable to delete GPG key " +
+            key +
+            ": either the GPG key is not found or it is not owned by you",
+          )
+        }
+        @ops.text(row, "id")
+      } else {
+        key
+      }
       guard id =~ re"^[0-9]+$" else {
         raise Failure("expected a numeric key ID")
       }
