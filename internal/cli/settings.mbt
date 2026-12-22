@@ -2,16 +2,16 @@
 fn config_command(cmd : String) -> @arg.Command {
   let key = @arg.PositionArg(
     "key",
-    about="git_protocol",
+    about="Configuration key",
     num_args=@arg.ValueRange::single(),
   )
-  let host = [@arg.OptionArg("host")]
+  let host = [@arg.OptionArg("host", short='h')]
   @arg.Command(
     cmd,
     about="Read and update gh settings",
     arg_required_else_help=true,
     subcommands=[
-      @arg.Command("list", about="Show settings", options=host),
+      ..list_commands(about="Show settings", options=host),
       @arg.Command("clear-cache", about="Clear the MoonBit client's HTTP cache"),
       @arg.Command(
         "get",
@@ -40,7 +40,7 @@ fn alias_command(cmd : String) -> @arg.Command {
     about="Manage command shortcuts",
     arg_required_else_help=true,
     subcommands=[
-      @arg.Command("list", about="List aliases"),
+      ..list_commands(about="List aliases"),
       @arg.Command(
         "import",
         about="Import aliases from YAML or stdin",
@@ -49,15 +49,20 @@ fn alias_command(cmd : String) -> @arg.Command {
         ],
         flags=[@arg.FlagArg("clobber")],
       ),
-      @arg.Command("delete", about="Delete an alias", positionals=[name]),
+      @arg.Command(
+        "delete",
+        about="Delete an alias",
+        positionals=[@arg.PositionArg("name", conflicts_with=["all"])],
+        flags=[@arg.FlagArg("all")],
+      ),
       @arg.Command(
         "set",
-        about="Set a gh command alias",
+        about="Set a gh command alias or an explicit shell command",
         positionals=[
           name,
           @arg.PositionArg("expansion", num_args=@arg.ValueRange::single()),
         ],
-        flags=[@arg.FlagArg("clobber")],
+        flags=[@arg.FlagArg("clobber"), @arg.FlagArg("shell", short='s')],
       ),
     ],
   )

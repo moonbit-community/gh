@@ -6,17 +6,29 @@ fn variable_command(noun : String) -> @arg.Command {
     @arg.OptionArg("org", short='o'),
   ]
   if secret {
-    scope.push(@arg.OptionArg("app", short='a', about="actions or dependabot"))
+    scope.push(
+      @arg.OptionArg(
+        "app",
+        short='a',
+        about="actions, agents, codespaces or dependabot",
+      ),
+    )
   }
   let name = [@arg.PositionArg("name", num_args=@arg.ValueRange::single())]
+  let user = if secret {
+    [@arg.FlagArg("user", short='u', conflicts_with=["org", "env"])]
+  } else {
+    []
+  }
   let commands = [
-    @arg.Command(
-      "list",
+    ..list_commands(
+      flags=user,
       about="List names and metadata",
       options=[..scope, ..output_options],
     ),
     @arg.Command(
       "delete",
+      flags=user,
       about="Delete by name",
       options=scope,
       positionals=name,
@@ -38,12 +50,20 @@ fn variable_command(noun : String) -> @arg.Command {
       about="Set a value from stdin or --body",
       options=[
         ..scope,
+        @arg.OptionArg("env-file", short='f', conflicts_with=["name", "body"]),
+        @arg.OptionArg("repos", short='r', action=Append),
         @arg.OptionArg("body", short='b'),
         @arg.OptionArg("visibility", short='v', requires=["org"]),
       ],
-      positionals=name,
+      positionals=[@arg.PositionArg("name")],
       flags=if secret {
-        [@arg.FlagArg("no-store", about="Print only the encrypted value")]
+        [
+          ..user,
+          @arg.FlagArg("no-repos-selected", requires=["org"], conflicts_with=[
+            "repos",
+          ]),
+          @arg.FlagArg("no-store", about="Print only the encrypted value"),
+        ]
       } else {
         []
       },

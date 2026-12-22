@@ -60,7 +60,19 @@ async fn invoke(
         }
       },
       directory: _ => if files is None { fail("unexpected directory creation") },
-      read: file => if file == "-" { input } else { fail("missing file") },
+      read: file => {
+        if file == "-" {
+          input
+        } else if files is Some(store) && store.get(file) is Some(data) {
+          data
+        } else {
+          fail("missing file")
+        }
+      },
+      shell: (_, _) => fail("unexpected shell"),
+      clipboard: _ => fail("unexpected clipboard"),
+      edit: (_, _) => fail("unexpected editor"),
+      exists: path => files is Some(output) && output.contains(path),
       git: args => {
         if git is Some(calls) {
           calls.push(args)

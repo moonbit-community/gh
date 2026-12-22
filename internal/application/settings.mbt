@@ -9,15 +9,24 @@ async fn Application::settings(
       return (self.cache.clear)()
     }
     let host = args.value("host").map(@github.hostname)
-    if args.value("key") is Some(key) && key != "git_protocol" {
-      raise Failure("unknown configuration key: " + key)
-    }
     if action == "set" {
-      return self.config.set_git_protocol(host, args.required("value"))
+      return self.config.set(host, args.required("key"), args.required("value"))
     }
-    let protocol = self.config.git_protocol(host)
-    let prefix = if action == "list" { "git_protocol=" } else { "" }
-    return self.io.print(prefix + protocol + "\n")
+    let settings = self.config.settings(host)
+    if action == "list" {
+      for key, value in settings {
+        self.io.print("\{key}=\{value}\n")
+      }
+      return
+    }
+    let key = args.required("key")
+    self.io.print(
+      settings
+      .get(key)
+      .unwrap_or_error(Failure("unknown configuration key: " + key)) +
+      "\n",
+    )
+    return
   }
   if action == "list" {
     for name, command in self.config.aliases() {
@@ -31,6 +40,9 @@ async fn Application::settings(
       clobber=args.flag("clobber"),
     )
   }
+  if action == "delete" && args.flag("all") {
+    return self.config.clear_aliases()
+  }
   let name = args.required("name")
   if action == "delete" {
     return self.config.change_alias(name, None, clobber=false)
@@ -41,5 +53,15 @@ async fn Application::settings(
   } else {
     raw
   }
-  self.config.change_alias(name, Some(command), clobber=args.flag("clobber"))
+  self.config.change_alias(
+    name,
+    Some(
+      if args.flag("shell") && !command.has_prefix("!") {
+        "!" + command
+      } else {
+        command
+      },
+    ),
+    clobber=args.flag("clobber"),
+  )
 }

@@ -9,7 +9,7 @@ fn repo_command(cmd : String) -> @arg.Command {
       ..repo_resources(),
       @arg.Command(
         "set-default",
-        about="Set the default repository for this checkout",
+        about=repo_commands["set-default"],
         positionals=[@arg.PositionArg("repository")],
         flags=[
           @arg.FlagArg("view", short='v'),
@@ -25,36 +25,44 @@ fn repo_command(cmd : String) -> @arg.Command {
       ),
       @arg.Command(
         "sync",
-        about="Fast-forward a branch from an upstream repository",
+        about=repo_commands["sync"],
         positionals=[@arg.PositionArg("repository")],
         options=[
           @arg.OptionArg("branch", short='b'),
           @arg.OptionArg("source", short='s'),
         ],
+        flags=[@arg.FlagArg("force")],
       ),
       ..content_commands(),
-      @arg.Command("clone", about="Clone a repository with Git", positionals=[
-        @arg.PositionArg("repository", num_args=@arg.ValueRange::single()),
-        @arg.PositionArg("directory"),
-      ]),
+      @arg.Command(
+        "clone",
+        about=repo_commands["clone"],
+        positionals=[
+          @arg.PositionArg("repository", num_args=@arg.ValueRange::single()),
+          @arg.PositionArg("directory"),
+        ],
+        flags=[@arg.FlagArg("no-upstream")],
+        options=[@arg.OptionArg("upstream-remote-name", short='u')],
+      ),
       @arg.Command(
         "view",
-        about="View a repository",
+        about=repo_commands["view"],
         positionals=[@arg.PositionArg("repository")],
         options=[..output_options, @arg.OptionArg("branch", short='b')],
         flags=[web_flag],
       ),
-      @arg.Command(
-        "list",
-        about="List repositories owned by a user or organization",
+      ..list_commands(
+        about=repo_commands["list"],
         positionals=[@arg.PositionArg("owner")],
         options=[
+          @arg.OptionArg("topic", action=Append),
           ..output_options,
           limit_option,
           @arg.OptionArg("visibility"),
           @arg.OptionArg("language", short='l'),
         ],
         flags=[
+          @arg.FlagArg("archived", conflicts_with=["no-archived"]),
           @arg.FlagArg("fork", conflicts_with=["source"]),
           @arg.FlagArg("source"),
           @arg.FlagArg("no-archived"),
@@ -72,11 +80,16 @@ fn repo_resources() -> Array[@arg.Command] {
     commands.push(
       @arg.Command(
         kind,
-        about="Browse " + kind + " templates",
+        about=repo_commands[kind],
         arg_required_else_help=true,
         subcommands=[
-          @arg.Command("list", about="List templates"),
-          @arg.Command("view", about="Read a template", positionals=[name]),
+          ..list_commands(about="List templates"),
+          @arg.Command(
+            "view",
+            about="Read a template",
+            flags=if kind == "license" { [web_flag] } else { [] },
+            positionals=[name],
+          ),
         ],
       ),
     )
@@ -84,10 +97,14 @@ fn repo_resources() -> Array[@arg.Command] {
   commands.push(
     @arg.Command(
       "autolink",
-      about="Manage autolink references",
+      about=repo_commands["autolink"],
       arg_required_else_help=true,
       subcommands=[
-        @arg.Command("list", about="List autolinks", options=output_options),
+        ..list_commands(
+          about="List autolinks",
+          flags=[web_flag],
+          options=output_options,
+        ),
         @arg.Command(
           "view",
           about="Read an autolink",
@@ -112,10 +129,10 @@ fn repo_resources() -> Array[@arg.Command] {
   commands.push(
     @arg.Command(
       "deploy-key",
-      about="Manage SSH deploy keys",
+      about=repo_commands["deploy-key"],
       arg_required_else_help=true,
       subcommands=[
-        @arg.Command("list", about="List deploy keys", options=output_options),
+        ..list_commands(about="List deploy keys", options=output_options),
         @arg.Command(
           "add",
           about="Upload an SSH public key",
@@ -153,14 +170,22 @@ fn repo_changes() -> Array[@arg.Command] {
   return [
     @arg.Command(
       "create",
-      about="Create a repository",
-      positionals=[@arg.PositionArg("name", num_args=@arg.ValueRange::single())],
+      about=repo_commands["create"],
+      positionals=[@arg.PositionArg("name")],
       options=[
+        @arg.OptionArg("remote", requires=["source"], short='r'),
+        @arg.OptionArg("source", short='s', conflicts_with=[
+          "clone", "template", "add-readme", "gitignore", "license",
+        ]),
+        @arg.OptionArg("team", short='t'),
+        @arg.OptionArg("template", short='p'),
         ..description,
         @arg.OptionArg("license", short='l'),
         @arg.OptionArg("gitignore", short='g'),
       ],
       flags=[
+        @arg.FlagArg("include-all-branches", requires=["template"]),
+        @arg.FlagArg("push", requires=["source"]),
         ..visibility,
         @arg.FlagArg("add-readme"),
         @arg.FlagArg("disable-issues"),
@@ -177,14 +202,28 @@ fn repo_changes() -> Array[@arg.Command] {
     ),
     @arg.Command(
       "edit",
-      about="Edit repository settings",
+      about=repo_commands["edit"],
       positionals=repository,
       options=[
+        @arg.OptionArg("add-topic", action=Append),
+        @arg.OptionArg("remove-topic", action=Append),
+        @arg.OptionArg("squash-merge-commit-message"),
         ..description,
         @arg.OptionArg("default-branch"),
         @arg.OptionArg("visibility"),
       ],
       flags=[
+        @arg.FlagArg("allow-forking"),
+        @arg.FlagArg("allow-update-branch"),
+        @arg.FlagArg("enable-advanced-security"),
+        @arg.FlagArg("enable-auto-merge"),
+        @arg.FlagArg("enable-merge-commit"),
+        @arg.FlagArg("enable-projects"),
+        @arg.FlagArg("enable-rebase-merge"),
+        @arg.FlagArg("enable-secret-scanning"),
+        @arg.FlagArg("enable-secret-scanning-push-protection"),
+        @arg.FlagArg("enable-squash-merge"),
+        @arg.FlagArg("template"),
         @arg.FlagArg("accept-visibility-change-consequences"),
         @arg.FlagArg("delete-branch-on-merge"),
         @arg.FlagArg("enable-issues"),
@@ -194,32 +233,40 @@ fn repo_changes() -> Array[@arg.Command] {
     ),
     @arg.Command(
       "fork",
-      about="Fork a repository",
+      about=repo_commands["fork"],
       positionals=repository,
-      options=[@arg.OptionArg("org"), @arg.OptionArg("fork-name")],
-      flags=[@arg.FlagArg("default-branch-only"), @arg.FlagArg("clone")],
+      options=[
+        @arg.OptionArg("remote-name"),
+        @arg.OptionArg("org"),
+        @arg.OptionArg("fork-name"),
+      ],
+      flags=[
+        @arg.FlagArg("remote"),
+        @arg.FlagArg("default-branch-only"),
+        @arg.FlagArg("clone"),
+      ],
     ),
     @arg.Command(
       "archive",
-      about="Archive a repository",
+      about=repo_commands["archive"],
       positionals=repository,
       flags=yes,
     ),
     @arg.Command(
       "unarchive",
-      about="Unarchive a repository",
+      about=repo_commands["unarchive"],
       positionals=repository,
       flags=yes,
     ),
     @arg.Command(
       "delete",
-      about="Delete a repository",
+      about=repo_commands["delete"],
       positionals=repository,
       flags=[@arg.FlagArg("yes", required=true)],
     ),
     @arg.Command(
       "rename",
-      about="Rename a repository",
+      about=repo_commands["rename"],
       positionals=[@arg.PositionArg("name", num_args=@arg.ValueRange::single())],
       flags=yes,
     ),
@@ -262,13 +309,13 @@ fn content_commands() -> Array[@arg.Command] {
   [
     @arg.Command(
       "read-dir",
-      about="List a directory",
+      about=repo_commands["read-dir"],
       positionals=[@arg.PositionArg("path")],
       options~,
     ),
     @arg.Command(
       "read-file",
-      about="Read a file",
+      about=repo_commands["read-file"],
       positionals=[@arg.PositionArg("path", num_args=@arg.ValueRange::single())],
       options=[
         ..options,

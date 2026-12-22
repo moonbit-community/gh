@@ -52,3 +52,25 @@ let limit_option : @arg.OptionArg = @arg.OptionArg(
   short='L',
   about="Maximum number of results (default 30)",
 )
+
+///|
+/// Both spellings share the same option declarations, including help and conflicts.
+fn list_commands(
+  about~ : String,
+  flags~ : Array[@arg.FlagArg] = [],
+  options~ : Array[@arg.OptionArg] = [],
+  positionals~ : Array[@arg.PositionArg] = [],
+) -> Array[@arg.Command] {
+  [
+    for verb in ["list", "ls"] => {
+      @arg.Command(
+        verb,
+        about~,
+        options~,
+        flags~,
+        positionals~,
+        hidden=verb == "ls",
+      )
+    }
+  ]
+}

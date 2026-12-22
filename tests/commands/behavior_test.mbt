@@ -25,7 +25,7 @@ async test "PR and issue status group the selected fields by role" {
 }
 
 ///|
-async test "pull request list batches detail fields while an anonymous request uses REST" {
+async test "pull request list batches detail fields" {
   let rows = ok([{ "number": 3, "title": "a" }, { "number": 8, "title": "b" }])
   let r = invoke(["pr", "list", "--json", "number,additions,reviewDecision"], replies=[
     rows,
@@ -47,12 +47,6 @@ async test "pull request list batches detail fields while an anonymous request u
     ],
   )
   assert_true(r.body(1) is { "variables": { "n0": 3, "n1": 8, .. }, .. })
-  let anon = invoke(
-    ["pr", "list", "--anonymous", "--json", "changedFiles", "-L", "1"],
-    replies=[rows, ok({ "number": 3, "title": "a", "changed_files": 5 })],
-  )
-  assert_true(@json.parse(anon.text()) == [{ "changedFiles": 5 }])
-  assert_true(anon.requests[1].request.url.has_suffix("/pulls/3"))
 }
 
 ///|

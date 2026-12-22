@@ -14,11 +14,16 @@ async fn Context::project_output(
   }
   self.show(data, fn(item) {
     if item is { "content": content, .. } {
-      columns([
-        @ops.text(item, "type"),
-        @ops.text(content, "title"),
-        @ops.text(item, "id"),
-      ])
+      columns(
+        [
+          @ops.text(item, "type"),
+          @ops.text(content, "title"),
+          @ops.text(item, "id"),
+          ..[
+            for name in self.args.values("field") => @ops.text(item, name)
+          ],
+        ],
+      )
     } else if item is { "name": String(name), .. } {
       columns([name, @ops.text(item, "dataType"), @ops.text(item, "id")])
     } else {
@@ -52,6 +57,25 @@ async fn Context::projects(self : Context, action : String) -> Unit {
   if action == "item-edit" {
     return self.project_output(self.edit_item())
   }
+  if action == "list" && args.flag("web") {
+    let info = self.client.request(
+      @http.Request::get(
+        if owner == "@me" {
+          "user"
+        } else {
+          "users/" + @http.percent_encode(owner)
+        },
+      ),
+    )
+    let segment = if info is { "type": "Organization", .. } {
+      "orgs"
+    } else {
+      "users"
+    }
+    return (self.app.io.open_url)(
+      "https://\{self.client.host}/\{segment}/\{@ops.text(info,"login")}/projects",
+    )
+  }
   if action == "list" {
     let rows = @ops.projects(
       self.client,
@@ -76,12 +100,46 @@ async fn Context::projects(self : Context, action : String) -> Unit {
     owner,
     @cli.positive(args.required("number"), "number"),
   )
+  if args.flag("web") {
+    return (self.app.io.open_url)(@ops.text(data, "url"))
+  }
   let id = @ops.field(data, "id")
   match action {
     "view" => self.project_output(data)
     "field-list" | "item-list" => {
       let fields = action == "field-list"
-      let rows = @ops.project_rows(self.client, id, args.limit(), fields~)
+      let names = args.values("field")
+      let ids = args.values("field-id")
+      let values = !names.is_empty() || !ids.is_empty()
+      let rows = @ops.project_rows(
+        self.client,
+        id,
+        args.limit(),
+        fields~,
+        filter?=args.value("query"),
+        values~,
+      )
+      if values {
+        for row in rows {
+          if row is Object(out) &&
+            out.get("fieldValues") is Some({ "nodes": Array(entries), .. }) {
+            out.remove("fieldValues")
+            for entry in entries {
+              let field = @ops.field(entry, "field")
+              let name = @ops.text(field, "name")
+              if names.contains(name) || ids.contains(@ops.text(field, "id")) {
+                for key in ["text", "number", "date", "name", "title"] {
+                  let value = @ops.field(entry, key)
+                  if !(value is Null) {
+                    out[name] = value
+                    break
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
       self.project_output(
         Json::array(rows),
         collection=if fields { "fields" } else { "items" },

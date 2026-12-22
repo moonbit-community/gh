@@ -117,7 +117,15 @@ async fn Context::sync_repo(self : Context) -> Unit {
           "refs/heads/" + branch,
         ]),
       )
-      ignore((self.app.io.git)(["merge", "--ff-only", "FETCH_HEAD"]))
+      ignore(
+        (self.app.io.git)(
+          if args.flag("force") {
+            ["reset", "--hard", "FETCH_HEAD"]
+          } else {
+            ["merge", "--ff-only", "FETCH_HEAD"]
+          },
+        ),
+      )
     } else {
       ignore(
         (self.app.io.git)([
@@ -125,6 +133,7 @@ async fn Context::sync_repo(self : Context) -> Unit {
           "--no-tags",
           "--",
           url,
+          (if args.flag("force") { "+" } else { "" }) +
           "refs/heads/\{branch}:refs/heads/\{branch}",
         ]),
       )
@@ -140,7 +149,7 @@ async fn Context::sync_repo(self : Context) -> Unit {
       self.client.request(
         @http.Request::patch(url).body_json({
           "sha": Json::string(sha),
-          "force": false,
+          "force": Json::boolean(args.flag("force")),
         }),
       ),
     )

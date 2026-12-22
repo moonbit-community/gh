@@ -1,9 +1,11 @@
 ///|
-pub async fn auto_merge(
+pub async fn merge_graphql(
   client : @github.Client,
   repo : @github.Repository,
   n : Int32,
   disable~ : Bool,
+  direct~ : Bool,
+  email? : String,
   method_~ : String,
   sha? : String,
   subject? : String,
@@ -27,12 +29,24 @@ pub async fn auto_merge(
     if body is Some(s) {
       input["commitBody"] = Json::string(s)
     }
-    ("enablePullRequestAutoMerge", "EnablePullRequestAutoMergeInput")
+    if email is Some(value) {
+      input["authorEmail"] = Json::string(value)
+    }
+    if direct {
+      ("mergePullRequest", "MergePullRequestInput")
+    } else {
+      ("enablePullRequestAutoMerge", "EnablePullRequestAutoMergeInput")
+    }
   }
-  let query = "mutation AutoMerge($input:\{ty}!){result:\{op}(input:$input){pullRequest{id}}}"
+  let result = if direct { "id merged" } else { "id" }
+  let query = "mutation Merge($input:\{ty}!){result:\{op}(input:$input){pullRequest{\{result}}}}"
   guard client.graphql(query, { "input": Json::object(input) })
-    is { "result": { "pullRequest": { "id": String(value), .. }, .. }, .. } &&
-    value == id else {
-    raise Failure("GitHub did not confirm auto-merge")
+    is {
+      "result": { "pullRequest": { "id": String(value), .. } as merged, .. },
+      ..
+    } &&
+    value == id &&
+    (!direct || merged is { "merged": true, .. }) else {
+    raise Failure("GitHub did not confirm the requested merge operation")
   }
 }

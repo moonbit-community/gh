@@ -13,7 +13,10 @@ import {
   "moonbitlang/core/async",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/int",
+  "moonbitlang/core/env",
+  "moonbitstack/moondate" @date,
   "moonbitlang/core/json",
+  "moonbitlang/regexp",
 }
 
 supported_targets = "wasm"

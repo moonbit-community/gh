@@ -20,48 +20,35 @@ async fn Context::merge_pull(self : Context, n : Int32) -> Unit {
   } else {
     None
   }
-  if disable || args.flag("auto") {
-    return @ops.auto_merge(
-      self.client,
-      repo,
-      n,
-      disable~,
-      method_=strategy,
-      sha?,
-      subject?,
-      body?,
-    )
-  }
   let cleanup = if args.flag("delete-branch") {
-    let pull = @ops.Ticket::view(Pull, self.client, repo, n)
-    guard pull
-      is {
-        "head": {
-          "ref": String(head),
-          "sha": String(oid),
-          "repo": { "full_name": String(slug), .. },
-          ..
-        },
-        "base": { "ref": String(base), .. },
-        ..
-      } &&
-      slug.equal_ignore_ascii_case(repo.slug()) &&
-      head != base &&
-      oid =~ re"^[0-9a-f]{40}$" &&
-      !head.has_prefix("-") &&
-      !base.has_prefix("-") else {
-      raise Failure("cannot safely delete this head branch")
-    }
+    let (head, base, oid) = self.pull_head(n)
     if sha is Some(s) && s != oid {
       raise Failure("pull request head has changed")
     }
-    ignore((self.app.io.git)(["check-ref-format", "refs/heads/" + head]))
     sha = Some(oid)
     Some((head, base, oid))
   } else {
     None
   }
-  @ops.merge(self.client, repo, n, strategy, sha?, subject?, body?)
+  if disable ||
+    args.flag("auto") ||
+    args.flag("admin") ||
+    args.value("author-email") is Some(_) {
+    @ops.merge_graphql(
+      self.client,
+      repo,
+      n,
+      disable~,
+      direct=!disable && !args.flag("auto"),
+      email?=args.value("author-email"),
+      method_=strategy,
+      sha?,
+      subject?,
+      body?,
+    )
+  } else {
+    @ops.merge(self.client, repo, n, strategy, sha?, subject?, body?)
+  }
   if cleanup is Some((head, base, oid)) {
     self.delete_merged_branch(repo, head, base, oid) catch {
       _ =>
@@ -108,4 +95,34 @@ async fn Context::delete_merged_branch(
     ignore((self.app.io.git)(["switch", base]))
   }
   ignore((self.app.io.git)(["branch", "-d", "--", head]))
+}
+
+///|
+async fn Context::pull_head(
+  self : Context,
+  n : Int32,
+) -> (String, String, String) {
+  let repo = self.repository()
+  let pull = @ops.Ticket::view(Pull, self.client, repo, n)
+  guard pull
+    is {
+      "head": {
+        "ref": String(head),
+        "sha": String(oid),
+        "repo": { "full_name": String(slug), .. },
+        ..
+      },
+      "base": { "ref": String(base), .. },
+      ..
+    } &&
+    slug.equal_ignore_ascii_case(repo.slug()) &&
+    head != base &&
+    oid =~ re"^[0-9a-f]{40}$" &&
+    !head.has_prefix("-") &&
+    !base.has_prefix("-") else {
+    raise Failure("cannot safely delete this head branch")
+  }
+
+  ignore((self.app.io.git)(["check-ref-format", "refs/heads/" + head]))
+  (head, base, oid)
 }

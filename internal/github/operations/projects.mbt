@@ -65,6 +65,8 @@ pub async fn project_rows(
   id : Json,
   count : Int32,
   fields~ : Bool,
+  filter? : String,
+  values~ : Bool = false,
 ) -> Array[Json] {
   let (key, selection) = if fields {
     (
@@ -75,13 +77,26 @@ pub async fn project_rows(
       "items", "id type isArchived content{__typename ... on Issue{title body url number repository{nameWithOwner}} ... on PullRequest{title body url number repository{nameWithOwner}} ... on DraftIssue{title body}}",
     )
   }
+  let selection = if values {
+    selection +
+    " fieldValues(first:100){nodes{... on ProjectV2ItemFieldTextValue{text field{... on ProjectV2FieldCommon{id name}}} ... on ProjectV2ItemFieldNumberValue{number field{... on ProjectV2FieldCommon{id name}}} ... on ProjectV2ItemFieldDateValue{date field{... on ProjectV2FieldCommon{id name}}} ... on ProjectV2ItemFieldSingleSelectValue{name field{... on ProjectV2FieldCommon{id name}}} ... on ProjectV2ItemFieldIterationValue{title field{... on ProjectV2FieldCommon{id name}}}}}"
+  } else {
+    selection
+  }
+  let vars = { "id": id }
+  let (declaration, argument) = if filter is Some(input) {
+    vars["filter"] = Json::string(input)
+    (",$filter:String", ",query:$filter")
+  } else {
+    ("", "")
+  }
   let query =
-    $|query Rows($id:ID!, $first:Int!, $after:String) {
+    $|query Rows($id:ID!, $first:Int!, $after:String\{declaration}) {
     $|  node(id:$id) {... on ProjectV2 {
-    $|    \{key}(first:$first,after:$after) {pageInfo {hasNextPage endCursor} nodes {\{selection}}}
+    $|    \{key}(first:$first,after:$after\{argument}) {pageInfo {hasNextPage endCursor} nodes {\{selection}}}
     $|  }}
     $|}
-  connection(client, query, { "id": id }, ["node", key], count)
+  connection(client, query, vars, ["node", key], count)
 }
 
 ///|

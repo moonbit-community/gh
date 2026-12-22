@@ -19,16 +19,42 @@ fn run_fields(row : Json) -> Json {
 }
 
 ///|
+fn run_duration(row : Json, start : String) -> String {
+  let begin = @date.parse(start)
+    .epoch()
+    .unwrap_or_error(Failure("invalid timestamp")) catch {
+      _ => return ""
+    }
+  let end = if row is { "status": "completed", .. } {
+    @date.parse(@ops.text(row, "updatedAt"))
+    .epoch()
+    .unwrap_or_error(Failure("invalid timestamp")) catch {
+      _ => return ""
+    }
+  } else {
+    (@env.now().reinterpret_as_int64() + 500L) / 1000L
+  }
+  let elapsed = (end - begin).max(0L)
+  let hours = if elapsed >= 3600L { "\{elapsed/3600L}h" } else { "" }
+  let minutes = if elapsed >= 60L { "\{elapsed/60L%60L}m" } else { "" }
+  hours + minutes + "\{elapsed%60L}s"
+}
+
+///|
 fn run_row(row : Json) -> String {
-  columns(
-    [
-      for
-        key in [
-          "status", "conclusion", "displayTitle", "workflowName", "headBranch", "event",
-          "databaseId", "createdAt",
-        ] => @ops.text(row, key)
-    ],
-  )
+  let start = if row is { "startedAt": String(s), .. } && !s.is_empty() {
+    s
+  } else {
+    @ops.text(row, "createdAt")
+  }
+  let cells = [
+    for
+      key in [
+        "status", "conclusion", "displayTitle", "workflowName", "headBranch", "event",
+        "databaseId",
+      ] => @ops.text(row, key)
+  ]
+  columns([..cells, run_duration(row, start), start])
 }
 
 ///|
@@ -52,14 +78,67 @@ async fn Context::runs(self : Context, action : String) -> Unit {
     }
     let workflow = match args.value("workflow") {
       None => None
-      Some(name) => Some(@ops.workflow_id(self.client, repo, name))
+      Some(name) =>
+        Some(@ops.workflow_id(self.client, repo, name, all=args.flag("all")))
     }
     let count = @cli.positive(args.value("limit").unwrap_or("20"), "limit")
     let rows = @ops.runs(self.client, repo, count, workflow?, filters~)
+    if !rows.is_empty() &&
+      (args.value("json") is None || args.csv("json").contains("workflowName")) {
+      let names = Map([])
+      for workflow in @ops.workflows(self.client, repo, 1000, all=true) {
+        names[@ops.text(workflow, "id")] = @ops.field(workflow, "name")
+      }
+      for row in rows {
+        if row is Object(fields) &&
+          names.get(@ops.text(row, "workflow_id")) is Some(name) {
+          fields["name"] = name
+        }
+      }
+    }
     self.show(Json::array(rows.map(run_fields)), run_row)
     return
   }
-  let id = args.required("id")
+  let job = if args.value("job") is Some(j) {
+    guard j =~ re"^[1-9][0-9]*$" else { raise Failure("invalid job ID") }
+    let path = "\{@ops.actions_path(repo)}/jobs/\{j}"
+    if action == "rerun" {
+      ignore(
+        self.client.request(
+          @http.Request::post(path + "/rerun").body_json({
+            "enable_debug_logging": Json::boolean(args.flag("debug")),
+          }),
+        ),
+      )
+      return
+    }
+    let job = self.client.request(@http.Request::get(path))
+    if args.flag("web") {
+      return (self.app.io.open_url)(@ops.url(job))
+    }
+    if args.flag("log") || args.flag("log-failed") {
+      if !args.flag("log-failed") || job is { "conclusion": "failure", .. } {
+        self.app.io.print(
+          @utf8.decode(self.client.download(path + "/logs")).replace_all(
+            old="\u001b",
+            new="",
+          ),
+        )
+      }
+      if args.flag("exit-status") && job is { "conclusion": "failure", .. } {
+        raise Exit(1)
+      }
+      return
+    }
+    Some(job)
+  } else {
+    None
+  }
+  let id = if job is Some(item) {
+    @ops.text(item, "run_id")
+  } else {
+    args.required("id")
+  }
   guard id =~ re"^[1-9][0-9]*$" else { raise Failure("invalid run ID") }
   if args.flag("web") {
     return (self.app.io.open_url)(
@@ -68,7 +147,7 @@ async fn Context::runs(self : Context, action : String) -> Unit {
   }
   let change : @ops.RunAction? = match action {
     "rerun" => Some(Rerun(failed=args.flag("failed"), debug=args.flag("debug")))
-    "cancel" => Some(Cancel)
+    "cancel" => Some(Cancel(force=args.flag("force")))
     "delete" => Some(Delete)
     _ => None
   }
@@ -96,12 +175,16 @@ async fn Context::runs(self : Context, action : String) -> Unit {
     let data = run_fields(row)
     if (args.csv("json").contains("jobs") || args.value("json") is None) &&
       data is Object(fields) {
-      let jobs = @ops.collect(
-        self.client,
-        @http.Request::get(endpoint + "/jobs"),
-        @int.MAX_VALUE,
-        envelope="jobs",
-      )
+      let jobs = if job is Some(item) {
+        [item]
+      } else {
+        @ops.collect(
+          self.client,
+          @http.Request::get(endpoint + "/jobs"),
+          @int.MAX_VALUE,
+          envelope="jobs",
+        )
+      }
       fields["jobs"] = Json::array(
         jobs.map(fn(job) {
           let fields = common_fields(job)
@@ -114,6 +197,9 @@ async fn Context::runs(self : Context, action : String) -> Unit {
       let lines = [run_row(run)]
       if run is { "jobs": Array(jobs), .. } {
         for job in jobs {
+          if args.flag("compact") && job is { "conclusion": "success", .. } {
+            continue
+          }
           lines.push(
             columns(
               [

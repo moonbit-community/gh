@@ -25,20 +25,26 @@ async fn Context::save_asset(
   binary~ : Bool,
 ) -> Unit {
   let args = self.args
-  let bytes = self.client.download(endpoint, binary~)
-  if args.value("output") is Some(path) {
-    if path == "-" {
-      if !args.flag("allow-escape-sequences") && bytes.iter().any(b => b == 27) {
-        raise Failure("download contains terminal escape sequences")
-      }
-      return (self.app.io.stdout)(bytes)
+  let path = match args.value("output") {
+    Some(path) => path
+    None => {
+      let dir = args.value("dir").unwrap_or(".")
+      let filename = safe_name(name)
+      (self.app.io.directory)(dir)
+      dir + "/" + filename
     }
-    return (self.app.io.write)(path, bytes, args.flag("clobber"))
   }
-  let dir = args.value("dir").unwrap_or(".")
-  let filename = safe_name(name)
-  (self.app.io.directory)(dir)
-  (self.app.io.write)(dir + "/" + filename, bytes, args.flag("clobber"))
+  if args.flag("skip-existing") && path != "-" && (self.app.io.exists)(path) {
+    return
+  }
+  let bytes = self.client.download(endpoint, binary~)
+  if path == "-" {
+    if !args.flag("allow-escape-sequences") && bytes.iter().any(b => b == 27) {
+      raise Failure("download contains terminal escape sequences")
+    }
+    return (self.app.io.stdout)(bytes)
+  }
+  (self.app.io.write)(path, bytes, args.flag("clobber"))
 }
 
 ///|

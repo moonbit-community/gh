@@ -25,6 +25,7 @@ pub struct Client {
   // private fields
 }
 pub fn Client::Client(String, &@mttp_core.Backend, token? : String) -> Self raise
+pub async fn Client::attach(Self, String, String, String, Bytes) -> String
 pub async fn Client::cached_get(Self, @mttp_core.Request, Cache, UInt64) -> Reply
 pub fn Client::check(Self, Reply, graphql? : Bool) -> Unit raise
 pub async fn Client::device_login(Self, String, Array[String], async (String, String) -> Unit) -> String

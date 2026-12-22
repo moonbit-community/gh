@@ -1,5 +1,5 @@
 ///|
-async test "token login validates the token before save and supports switching, revocation and anonymous mode" {
+async test "token login validates the token before save and supports switching and revocation" {
   let config = Map([])
   let env = Map([])
   let args = ["auth", "login", "--with-token", "--insecure-storage"]
@@ -171,4 +171,50 @@ async test "secret set encrypts locally and no-store performs only the public ke
   assert_eq(dry.code, 0)
   assert_eq(dry.requests.length(), 1)
   assert_false(dry.text().contains("fixture-secret"))
+}
+
+///|
+async test "auth status short host flag fetches scopes and keeps tokens masked" {
+  let r = invoke(
+    ["auth", "status", "-h", "github.com"],
+    env={ "GH_TOKEN": "ghp_fixture" },
+    replies=[
+      @testing.Canned::bytes(
+        200,
+        body=b"{\"login\":\"octocat\"}",
+        headers=@http.Headers::of([("X-OAuth-Scopes", "repo, read:org")]),
+      ),
+    ],
+  )
+  assert_eq(r.code, 0)
+  assert_true(r.text().contains("Token scopes: 'repo', 'read:org'"))
+  assert_true(r.text().contains("ghp_*******"))
+  assert_false(r.text().contains("fixture"))
+}
+
+///|
+async test "host config overrides do not change the default editor or other aliases" {
+  let config = Map([])
+  let env : Map[String, String] = Map([])
+  assert_eq(invoke(["config", "set", "editor", "vi"], env~, config~).code, 0)
+  assert_eq(
+    invoke(
+      ["config", "set", "editor", "nano", "-h", "example.com"],
+      env~,
+      config~,
+    ).code,
+    0,
+  )
+  assert_eq(
+    invoke(["config", "get", "editor", "-h", "example.com"], env~, config~).text(),
+    "nano\n",
+  )
+  assert_eq(invoke(["config", "get", "editor"], env~, config~).text(), "vi\n")
+  assert_eq(invoke(["alias", "set", "prs", "pr list"], env~, config~).code, 0)
+  assert_eq(invoke(["prs"], env~, config~).code, 4)
+  assert_true(
+    invoke(["co", "--help"], env~, config~).text().contains("--detach"),
+  )
+  assert_eq(invoke(["alias", "delete", "--all"], env~, config~).code, 0)
+  assert_eq(invoke(["co", "--help"], env~, config~).code, 1)
 }

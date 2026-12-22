@@ -12,7 +12,11 @@ fn asset_commands() -> Array[@arg.Command] {
         @arg.OptionArg("output", short='O', conflicts_with=["dir"]),
         @arg.OptionArg("archive", short='A', conflicts_with=["pattern"]),
       ],
-      flags=[@arg.FlagArg("clobber"), @arg.FlagArg("allow-escape-sequences")],
+      flags=[
+        @arg.FlagArg("skip-existing", conflicts_with=["clobber"]),
+        @arg.FlagArg("clobber"),
+        @arg.FlagArg("allow-escape-sequences"),
+      ],
     ),
     @arg.Command(
       "upload",
@@ -75,10 +79,13 @@ fn release_command(cmd : String) -> @arg.Command {
           @arg.PositionArg("paths", num_args=@arg.ValueRange(lower=1, upper=2)),
         ],
       ),
-      @arg.Command(
-        "list",
+      ..list_commands(
         about="List releases",
-        options=[..output_options, limit_option],
+        options=[
+          @arg.OptionArg("order", short='O'),
+          ..output_options,
+          limit_option,
+        ],
         flags=[
           @arg.FlagArg("exclude-drafts"),
           @arg.FlagArg("exclude-pre-releases"),
@@ -95,8 +102,17 @@ fn release_command(cmd : String) -> @arg.Command {
         "create",
         about="Create a release",
         positionals=tag,
-        options~,
+        options=[
+          @arg.OptionArg("discussion-category"),
+          @arg.OptionArg("notes-start-tag"),
+          ..options,
+        ],
         flags=[
+          @arg.FlagArg("fail-on-no-commits"),
+          @arg.FlagArg("latest"),
+          @arg.FlagArg("notes-from-tag", conflicts_with=[
+            "notes", "notes-file", "generate-notes", "notes-start-tag",
+          ]),
           ..flags,
           @arg.FlagArg("generate-notes"),
           @arg.FlagArg("verify-tag"),
@@ -106,10 +122,15 @@ fn release_command(cmd : String) -> @arg.Command {
         "edit",
         about="Edit a release",
         positionals=tag,
-        options~,
-        flags~,
+        options=[
+          @arg.OptionArg("discussion-category"),
+          @arg.OptionArg("new-tag", long="tag"),
+          ..options,
+        ],
+        flags=[@arg.FlagArg("latest"), @arg.FlagArg("verify-tag"), ..flags],
       ),
       @arg.Command("delete", about="Delete a release", positionals=tag, flags=[
+        @arg.FlagArg("cleanup-tag"),
         @arg.FlagArg("yes", short='y', required=true),
       ]),
     ],

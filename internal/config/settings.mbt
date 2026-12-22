@@ -52,42 +52,91 @@ fn string_value(data : Section, name : String) -> String? {
 }
 
 ///|
-pub async fn Store::git_protocol(self : Store, host : String?) -> String {
-  if host is Some(host) &&
-    string_value(section(self.load("hosts.yml"), host), "git_protocol")
-    is Some(value) {
-    return value
-  }
-  string_value(self.load("config.yml"), "git_protocol").unwrap_or("https")
+let defaults : Map[String, String] = {
+  "api_host": "",
+  "git_protocol": "https",
+  "editor": "",
+  "prompt": "enabled",
+  "prefer_editor_prompt": "disabled",
+  "pager": "",
+  "http_unix_socket": "",
+  "browser": "",
+  "clipboard": "enabled",
+  "color_labels": "disabled",
+  "accessible_colors": "disabled",
+  "accessible_prompter": "disabled",
+  "spinner": "enabled",
+  "telemetry": "enabled",
 }
 
 ///|
-pub async fn Store::set_git_protocol(
+pub async fn Store::settings(
   self : Store,
   host : String?,
+) -> Map[String, String] {
+  let global = self.load("config.yml")
+  let scoped = if host is Some(h) {
+    section(self.load("hosts.yml"), h)
+  } else {
+    Map([])
+  }
+  let result = Map([])
+  for key, value in defaults {
+    result[key] = string_value(scoped, key).unwrap_or(
+      string_value(global, key).unwrap_or(value),
+    )
+  }
+  result
+}
+
+///|
+pub async fn Store::set(
+  self : Store,
+  host : String?,
+  key : String,
   value : String,
 ) -> Unit {
-  if !(value is ("https" | "ssh")) {
-    raise Failure("expected https or ssh")
+  match defaults.get(key) {
+    None => raise Failure("unknown configuration key: " + key)
+    Some("https") if !(value is ("https" | "ssh")) =>
+      raise Failure("expected https or ssh")
+    Some("enabled" | "disabled") if !(value is ("enabled" | "disabled")) =>
+      raise Failure("expected enabled or disabled")
+    _ => ()
   }
-  if host is Some(host) {
+  if host is Some(h) {
     let hosts = self.load("hosts.yml")
-    let data = section(hosts, host)
-    data["git_protocol"] = String(value)
-    hosts[host] = Map(data)
+    let data = section(hosts, h)
+    data[key] = String(value)
+    hosts[h] = Map(data)
     self.write("hosts.yml", hosts)
   } else {
     let data = self.load("config.yml")
-    data["git_protocol"] = String(value)
+    data[key] = String(value)
     self.write("config.yml", data)
   }
+}
+
+///|
+fn alias_section(config : Section) -> Section raise {
+  if !config.contains("aliases") {
+    return { "co": String("pr checkout") }
+  }
+  section(config, "aliases")
+}
+
+///|
+pub async fn Store::clear_aliases(self : Store) -> Unit {
+  let data = self.load("config.yml")
+  data["aliases"] = Map(Map([]))
+  self.write("config.yml", data)
 }
 
 ///|
 pub async fn Store::aliases(self : Store) -> Map[String, String] {
   let config = self.load("config.yml")
   let result : Map[String, String] = Map([])
-  for name, item in section(config, "aliases") {
+  for name, item in alias_section(config) {
     if item is String(expansion) {
       result[name] = expansion
     }
@@ -134,7 +183,7 @@ async fn Store::edit_aliases(
   clobber~ : Bool,
 ) -> Unit {
   let data = self.load("config.yml")
-  let aliases = section(data, "aliases")
+  let aliases = alias_section(data)
   for key, expansion in edits {
     guard key =~ re"^[a-zA-Z0-9][a-zA-Z0-9_.\-]*$" else {
       raise Failure("invalid alias name")
@@ -144,7 +193,8 @@ async fn Store::edit_aliases(
         if aliases.contains(key) && !clobber {
           raise Failure("alias already exists, use --clobber to overwrite")
         }
-        guard !s.has_prefix("!") && @shellwords.split(s) is Ok([_, ..]) else {
+        guard (s.has_prefix("!") && s.length() > 1) ||
+          @shellwords.split(s) is Ok([_, ..]) else {
           raise Failure("expected a gh command")
         }
         aliases[key] = String(s)

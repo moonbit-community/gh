@@ -18,14 +18,24 @@ async fn Application::resolve_repo(
   self : Application,
   name : String?,
   host : String,
+  use_env~ : Bool = true,
 ) -> @github.Repository? {
-  let explicit = if name is Some(_) { name } else { (self.io.env)("GH_REPO") }
+  let explicit = if !use_env || name is Some(_) {
+    name
+  } else {
+    (self.io.env)("GH_REPO")
+  }
   if explicit is Some(repo) {
     return Some(@github.Repository::parse(repo, default_host=host))
   }
   let remote = self.default_remote().unwrap_or("origin")
   let url = (self.io.git)(["remote", "get-url", remote]) catch {
-    _ => return None
+    e => {
+      if !use_env {
+        raise e
+      }
+      return None
+    }
   }
   try @github.Repository::parse(url, default_host=host) catch {
     _ => None

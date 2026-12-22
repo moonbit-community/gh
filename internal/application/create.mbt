@@ -1,20 +1,85 @@
 ///|
-async fn Context::body(self : Context) -> String {
-  if self.args.value("body-file") is Some(path) {
-    return @utf8.decode((self.app.io.read)(path))
+async fn Context::body(self : Context, initial~ : String = "") -> String {
+  let args = self.args
+  let mut content = if args.value("body-file") is Some(path) {
+    @utf8.decode((self.app.io.read)(path))
+  } else if args.value("body") is Some(text) {
+    text
+  } else if args.value("template") is Some(path) && args.action == "create" {
+    let file = if (self.app.io.exists)(path) {
+      path
+    } else {
+      let dir = if args.command is Pull {
+        "PULL_REQUEST_TEMPLATE"
+      } else {
+        "ISSUE_TEMPLATE"
+      }
+      ".github/" + dir + "/" + safe_name(path)
+    }
+    @utf8.decode((self.app.io.read)(file))
+  } else {
+    initial
   }
-  self.args.required("body")
+  if args.flag("editor") {
+    let settings = self.app.config.settings(Some(self.client.host))
+    let editor = if (self.app.io.env)("GH_EDITOR") is Some(value) {
+      value
+    } else if !settings["editor"].is_empty() {
+      settings["editor"]
+    } else {
+      (self.app.io.env)("EDITOR").unwrap_or("vi")
+    }
+    if args.action == "create" {
+      content = args.value("title").unwrap_or("") + "\n\n" + content
+    }
+    content = (self.app.io.edit)(editor, content)
+  }
+  guard !content.is_empty() ||
+    args.value("attach") is Some(_) ||
+    args.value("body") is Some(_) else {
+    raise Failure("missing body")
+  }
+  self.attach(content)
 }
 
 ///|
-async fn Context::content(self : Context) -> Map[String, Json] {
+async fn Context::content(
+  self : Context,
+  original~ : String = "",
+) -> Map[String, Json] {
   let fields : Map[String, Json] = Map([])
+  if self.args.value("recover") is Some(file) {
+    let data = @json.parse(@utf8.decode((self.app.io.read)(file)))
+    for key in ["Title", "Body"] {
+      if @ops.field(data, key) is String(value) {
+        fields[key.to_lower()] = Json::string(value)
+      }
+    }
+  }
   if self.args.value("title") is Some(title) {
     fields["title"] = Json::string(title)
   }
   if self.args.value("body") is Some(_) ||
-    self.args.value("body-file") is Some(_) {
-    fields["body"] = Json::string(self.body())
+    self.args.value("body-file") is Some(_) ||
+    self.args.flag("editor") ||
+    (self.args.action == "create" && self.args.value("template") is Some(_)) ||
+    self.args.value("attach") is Some(_) {
+    let initial = if fields.get("body") is Some(String(body)) {
+      body
+    } else {
+      original
+    }
+    let content = self.body(initial~)
+    if self.args.action == "create" && self.args.flag("editor") {
+      fields["title"] = Json::string(
+        content.before("\n").unwrap_or(content[:]).trim().to_owned(),
+      )
+      fields["body"] = Json::string(
+        content.after("\n").unwrap_or("").trim().to_owned(),
+      )
+    } else {
+      fields["body"] = Json::string(content)
+    }
   }
   fields
 }
@@ -53,6 +118,9 @@ async fn Context::create_ticket(self : Context, kind : @ops.Ticket) -> Unit {
       "..." +
       @http.percent_encode_path(head)
   }
+  if kind == Issue && args.value("type") is Some(value) {
+    fields["type"] = Json::string(value)
+  }
   if args.flag("web") {
     let params = ["expand=1"]
     for key in ["title", "body", "draft"] {
@@ -75,14 +143,19 @@ async fn Context::create_ticket(self : Context, kind : @ops.Ticket) -> Unit {
   let changes = self.metadata(edit=false)
   if kind == Issue {
     for change in changes {
-      fields[change.key + "s"] = @json.to_json(change.names)
+      if change.key is ("assignee" | "label") {
+        fields[change.key + "s"] = @json.to_json(change.names)
+      }
     }
   }
   let url = kind.create(self.client, repo, fields)
-  if kind == Pull && !changes.is_empty() {
+  let changes = changes.filter(change => {
+    kind == Pull || !(change.key is ("assignee" | "label"))
+  })
+  if !changes.is_empty() {
     let n = @cli.positive(
       url.split("/").last().unwrap_or("").to_owned(),
-      "created PR number",
+      "created item number",
     )
     self.apply_metadata(n, changes, url)
   }
@@ -147,7 +220,10 @@ async fn Context::metadata(
   edit~ : Bool,
 ) -> Array[MetadataChange] {
   let changes = []
-  for key in ["assignee", "label", "reviewer"] {
+  for
+    key in [
+      "assignee", "label", "reviewer", "project", "blocked-by", "blocking", "sub-issue",
+    ] {
     for op in (if edit { ["add-", "remove-"] } else { [""] }) {
       let names = self.args.csv(op + key)
       if names.is_empty() {
@@ -170,6 +246,13 @@ async fn Context::metadata(
       changes.push({ key, names, remove: op == "remove-", })
     }
   }
+  for key in ["milestone", "parent"] {
+    if self.args.flag("remove-" + key) {
+      changes.push({ key, names: [], remove: true, })
+    } else if self.args.value(key) is Some(value) {
+      changes.push({ key, names: [value], remove: false, })
+    }
+  }
   changes
 }
 
@@ -181,14 +264,63 @@ async fn Context::apply_metadata(
   url : String,
 ) -> Unit {
   for change in changes {
-    @ops.change_metadata(
-      self.client,
-      self.repository(),
-      n,
-      change.key,
-      change.names,
-      remove=change.remove,
-    ) catch {
+    let repo = self.repository()
+    try {
+      match change.key {
+        "parent" | "blocked-by" | "blocking" | "sub-issue" =>
+          @ops.relate(
+            self.client,
+            repo,
+            n,
+            change.key,
+            change.names,
+            remove=change.remove,
+          )
+        "project" =>
+          @ops.assign_projects(
+            self.client,
+            repo,
+            url,
+            change.names,
+            remove=change.remove,
+          )
+        "milestone" => {
+          let milestone = if change.remove {
+            Json::null()
+          } else {
+            let list = @ops.collect(
+              self.client,
+              @http.Request::get("repos/" + repo.slug() + "/milestones").query(
+                "state", "all",
+              ),
+              @int.MAX_VALUE,
+            )
+            guard list.filter(row => @ops.text(row, "title") == change.names[0])
+              is [item] else {
+              raise Failure("unknown milestone")
+            }
+            @ops.field(item, "number")
+          }
+          ignore(
+            self.client.request(
+              @http.Request::patch("repos/\{repo.slug()}/issues/\{n}").body_json({
+                  "milestone": milestone,
+                },
+              ),
+            ),
+          )
+        }
+        _ =>
+          @ops.change_metadata(
+            self.client,
+            self.repository(),
+            n,
+            change.key,
+            change.names,
+            remove=change.remove,
+          )
+      }
+    } catch {
       _ =>
         raise Failure(
           "could not update \{change.key} on \{url}. Check the current state before retrying.",

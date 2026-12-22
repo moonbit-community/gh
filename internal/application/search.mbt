@@ -42,16 +42,31 @@ async fn Context::search(self : Context, kind : String) -> Unit {
   if kind == "prs" {
     terms.push("is:pr")
   }
-  for key in ["draft", "archived", "fork"] {
-    if args.flag(key) {
-      terms.push(key + ":true")
+  for key in ["draft", "archived", "fork", "merge"] {
+    if args.flag_value(key) is Some(value) {
+      terms.push(key + ":" + value.to_string())
     }
   }
-  if args.flag("merged") {
-    terms.push("is:merged")
+  if args.flag_value("locked") is Some(value) {
+    terms.push(if value { "is:locked" } else { "is:unlocked" })
+  }
+  for key in ["assignee", "label", "milestone", "project"] {
+    if args.flag("no-" + key) {
+      terms.push("no:" + key)
+    }
+  }
+  if args.flag_value("merged") is Some(value) {
+    terms.push(if value { "is:merged" } else { "is:unmerged" })
   }
   for key in ["repo", ..@cli.qualifiers(kind)] {
+    if key == "search-type" {
+      continue
+    }
     let qualifier = match key {
+      "app" => "author"
+      "include-forks" => "fork"
+      "checks" => "status"
+      "number-topics" => "topics"
       "match" => "in"
       "owner" => "user"
       "merged-at" => "merged"
@@ -59,6 +74,7 @@ async fn Context::search(self : Context, kind : String) -> Unit {
       _ => key
     }
     for term in args.values(key) {
+      let term = if key == "app" { "app/" + term } else { term }
       let term = if term.contains(" ") { "\"\{term}\"" } else { term }
       terms.push("\{qualifier}:\{term}")
     }
@@ -79,6 +95,31 @@ async fn Context::search(self : Context, kind : String) -> Unit {
     if args.value(key) is Some(v) {
       req = req.query(key, v)
     }
+  }
+  if args.value("search-type") is Some(mode) && mode != "lexical" {
+    guard mode is ("semantic" | "hybrid") else {
+      raise Failure("invalid search type")
+    }
+    req = req.query("search_type", mode)
+  }
+  if args.flag("web") {
+    let params = [
+      "q=" + @http.percent_encode(terms.join(" ")),
+      "type=" + endpoint,
+    ]
+    for key in ["sort", "order", "search-type"] {
+      if args.value(key) is Some(value) {
+        let name = match key {
+          "sort" => "s"
+          "order" => "o"
+          _ => "search_type"
+        }
+        params.push(name + "=" + @http.percent_encode(value))
+      }
+    }
+    return (self.app.io.open_url)(
+      "https://\{self.client.host}/search?" + params.join("&"),
+    )
   }
   let rows = @ops.collect(self.client, req, args.limit(), envelope="items")
   self.show(Json::array(rows.map(row => search_fields(row, kind))), fn(row) {

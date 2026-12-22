@@ -1,7 +1,22 @@
 ///|
 pub async fn git(args : Array[String]) -> String {
-  let result = @subprocess.run("git", args, stdout=Collect, stderr=Discard) catch {
+  let result = @subprocess.run(
+    "git",
+    args,
+    stdout=Collect,
+    stderr=Collect,
+    extra_env={ "LC_ALL": "C" },
+    accepted_exit_code=_ => true,
+  ) catch {
     _ => raise Failure("git could not complete " + args[0])
+  }
+  if result.exit_code != 0 {
+    let detail = if args is ["remote", "get-url", ..] {
+      result.stderr_text()
+    } else {
+      "git could not complete " + args[0]
+    }
+    raise Failure("failed to run git: " + detail)
   }
   result.stdout_text().trim_end().to_owned()
 }
@@ -18,4 +33,45 @@ pub async fn open_url(url : String) -> Unit {
       _ => raise Failure("could not open browser")
     },
   )
+}
+
+///|
+pub async fn shell(script : String, args : Array[String]) -> Int32 {
+  let command = if script.contains("$") { script } else { script + " \"$@\"" }
+  @subprocess.run("sh", ["-c", command, "gh", ..args], accepted_exit_code=_ => {
+    true
+  }).exit_code
+}
+
+///|
+pub async fn clipboard(code : String) -> Unit {
+  let tool = match @async.platform {
+    MacOS => ["pbcopy"]
+    Windows => ["clip.exe"]
+    _ => ["xclip", "-selection", "clipboard"]
+  }
+  @async.with_task_group(group => {
+    let child = @subprocess.spawn(
+      group,
+      tool[0],
+      tool[1:].to_owned(),
+      stdin=FeedFromParent,
+    )
+    child.stdin.write(@utf8.encode(code))
+    child.stdin.close()
+    guard child.wait() == 0 else { raise Failure("could not copy code") }
+  })
+}
+
+///|
+pub async fn edit(editor : String, content : String) -> String {
+  guard @shellwords.split(editor) is Ok([bin, .. args]) else {
+    raise Failure("invalid editor command")
+  }
+  let dir = @fs.tmpdir(prefix="gh-")
+  defer @fs.remove(dir, recursive=true)
+  let path = dir + "/body.md"
+  @fs.write_text(path, content)
+  ignore(@subprocess.run(bin, [..args, path]))
+  @fs.read_text(path).trim_end().to_owned()
 }

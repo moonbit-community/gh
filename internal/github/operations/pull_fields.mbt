@@ -46,6 +46,8 @@ fn pull_field(name : String) -> String? {
 ///|
 fn ticket_field(kind : Ticket, key : String) -> String? {
   match key {
+    "author" => Some("author{__typename login ... on User{id name}}")
+    "labels" => Some("labels(first:100){nodes{id name description color}}")
     "reactionGroups" =>
       Some("reactionGroups{content users:reactors{totalCount}}")
     "projectItems" =>
@@ -119,6 +121,28 @@ pub async fn Ticket::enrich(
 fn merge_fields(out : Map[String, Json], pull : Map[String, Json]) -> Unit {
   for name, value in pull {
     out[name] = match (name, value) {
+      ("author", { "__typename": "Bot", "login": String(login), .. }) =>
+        {
+          "login": Json::string(
+            "app/" + login.strip_suffix("[bot]").unwrap_or(login[:]).to_owned(),
+          ),
+          "is_bot": true,
+        }
+      ("author", Object(_)) =>
+        {
+          "id": field(value, "id"),
+          "login": field(value, "login"),
+          "name": Json::string(text(value, "name")),
+          "is_bot": false,
+        }
+      ("labels", { "nodes": Array(items), .. }) => {
+        for item in items {
+          if item is Object(fields) && fields.get("description") is Some(Null) {
+            fields["description"] = ""
+          }
+        }
+        Json::array(items)
+      }
       ("reviewRequests", { "nodes": Array(nodes), .. }) =>
         Json::array(nodes.map(n => field(n, "requestedReviewer")))
       ("commits", { "nodes": Array(nodes), .. }) =>

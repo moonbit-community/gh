@@ -184,14 +184,9 @@ async test "authentication precedence, enterprise endpoints and explicit token o
   assert_true(
     r.requests[0].request.headers.get("Authorization") == Some("Bearer company"),
   )
-  let anon = invoke(["api", "repos/{owner}/{repo}", "--anonymous"], env~, replies=[
-    ok({}),
-  ])
-  assert_eq(
-    anon.requests[0].request.url,
-    "https://api.github.com/repos/org/local",
-  )
-  assert_false(anon.requests[0].request.headers.contains("Authorization"))
+  let invalid = invoke(["api", "repos/{owner}/{repo}", "--anonymous"], env~)
+  assert_eq(invalid.code, 1)
+  assert_true(invalid.requests.is_empty())
   let token = invoke(["auth", "token"], env~)
   assert_eq(token.text(), "public\n")
 }

@@ -12,12 +12,52 @@ async fn Context::gists(self : Context, action : String) -> Unit {
   let args = self.args
   if action == "list" {
     let count = @cli.positive(args.value("limit").unwrap_or("10"), "limit")
-    let rows = @ops.collect(self.client, @http.Request::get("gists"), count, keep=fn(
-      row,
-    ) {
-      (!args.flag("public") || row is { "public": true, .. }) &&
-      (!args.flag("secret") || row is { "public": false, .. })
-    })
+    let filter = args.value("filter").map(pattern => @regexp.compile(pattern))
+    let content = args.flag("include-content")
+    let rows = @ops.collect(
+      self.client,
+      @http.Request::get("gists"),
+      if content {
+        @int.MAX_VALUE
+      } else {
+        count
+      },
+      keep=fn(row) {
+        if filter is Some(regex) && !content {
+          guard row is { "files": Object(files), .. } else { return false }
+          if regex.match_(@ops.text(row, "description")) is None &&
+            !files.keys().any(name => regex.match_(name) is Some(_)) {
+            return false
+          }
+        }
+        (!args.flag("public") || row is { "public": true, .. }) &&
+        (!args.flag("secret") || row is { "public": false, .. })
+      },
+    )
+    if filter is Some(regex) && content {
+      let mut matched = 0
+      for item in rows {
+        let id = gist_id(@ops.text(item, "id"))
+        let gist = self.client.request(@http.Request::get("gists/" + id))
+        guard gist is { "files": Object(files), .. } else { continue }
+        let lines = []
+        for name, file in files {
+          for line in @ops.text(file, "content").split("\n") {
+            if regex.match_(line) is Some(_) {
+              lines.push(columns([id, name, line.to_owned()]))
+            }
+          }
+        }
+        if !lines.is_empty() {
+          self.app.io.print(lines.join("\n") + "\n")
+          matched += 1
+        }
+        if matched >= count {
+          break
+        }
+      }
+      return
+    }
     return self.show(Json::array(rows), fn(row) {
       let files = if row is { "files": Object(map), .. } {
         map.length()
@@ -57,6 +97,11 @@ async fn Context::gists(self : Context, action : String) -> Unit {
     return
   }
   if action == "view" {
+    if args.flag("web") {
+      return (self.app.io.open_url)(
+        "https://gist.\{self.client.host}/" + gist_id(args.required("id")),
+      )
+    }
     let row = self.client.request(@http.Request::get(endpoint))
     guard row is { "files": Object(files), .. } else {
       raise Failure("missing gist files")
@@ -79,8 +124,13 @@ async fn Context::gists(self : Context, action : String) -> Unit {
       if files.length() > 1 && wanted is None && !args.flag("raw") {
         self.app.io.print("== " + clean(name) + " ==\n")
       }
+      let text = @ops.text(file, "content")
       self.app.io.print(
-        @ops.text(file, "content").replace_all(old="\u001b", new=""),
+        if args.flag("allow-escape-sequences") {
+          text
+        } else {
+          text.replace_all(old="\u001b", new="")
+        },
       )
     }
     return
@@ -131,5 +181,8 @@ async fn Context::gists(self : Context, action : String) -> Unit {
     @http.Request::patch(endpoint)
   }
   let result = self.client.request(req.body_json(Json::object(fields)))
+  if args.flag("web") {
+    return (self.app.io.open_url)(@ops.url(result))
+  }
   self.app.io.print(@ops.url(result) + "\n")
 }

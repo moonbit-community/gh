@@ -57,20 +57,24 @@ pub async fn develop(
   client : @github.Client,
   repo : @github.Repository,
   n : Int32,
+  target~ : @github.Repository,
   base? : String,
   name? : String,
 ) -> String {
   let issue = Issue.view(client, repo, n)
   let branch = match base {
     Some(s) => s
-    None => text(repository(client, repo), "default_branch")
+    None => text(repository(client, target), "default_branch")
   }
-  let path = "repos/\{repo.slug()}/git/ref/heads/\{@http.percent_encode_path(branch)}"
+  let path = "repos/\{target.slug()}/git/ref/heads/\{@http.percent_encode_path(branch)}"
   guard client.request(@http.Request::get(path))
     is { "object": { "sha": String(sha), .. }, .. } else {
     raise Failure("missing base branch revision")
   }
   let fields = { "issueId": field(issue, "node_id"), "oid": Json::string(sha) }
+  if target.slug() != repo.slug() {
+    fields["repositoryId"] = field(repository(client, target), "node_id")
+  }
   if name is Some(name) {
     fields["name"] = Json::string(name)
   }

@@ -1,5 +1,5 @@
 ///|
-async test "config and browse work without an account" {
+async test "only local config and alias operations work without an account" {
   let r = invoke(["config", "list"], env=Map([]))
   assert_eq(r.code, 0)
   assert_true(r.text().contains("git_protocol=https"))
@@ -7,9 +7,9 @@ async test "config and browse work without an account" {
     ["browse", "-n", "-R", "org/repo", "--actions"],
     env=Map([]),
   )
-  assert_eq(link.text(), "https://github.com/org/repo/actions\n")
+  assert_eq(link.code, 4)
   let aliases = invoke(["alias", "list"], env=Map([]))
-  assert_eq(aliases.text(), "")
+  assert_eq(aliases.text(), "co: pr checkout\n")
 }
 
 ///|

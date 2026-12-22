@@ -16,18 +16,29 @@ fn project_command(cmd : String) -> @arg.Command {
     arg_required_else_help=true,
     subcommands=[
       ..project_changes(options, number),
-      @arg.Command(
-        "list",
+      ..list_commands(
         about="List projects",
         options=[..options, limit_option],
-        flags=[@arg.FlagArg("closed")],
+        flags=[web_flag, @arg.FlagArg("closed")],
       ),
-      @arg.Command("view", about="Read a project", positionals=number, options~),
+      @arg.Command(
+        "view",
+        about="Read a project",
+        positionals=number,
+        options~,
+        flags=[web_flag],
+      ),
       @arg.Command(
         "item-list",
         about="List project items",
         positionals=number,
-        options=[..options, limit_option],
+        options=[
+          @arg.OptionArg("field", action=Append),
+          @arg.OptionArg("field-id", action=Append),
+          @arg.OptionArg("query"),
+          ..options,
+          limit_option,
+        ],
       ),
       @arg.Command(
         "field-list",
@@ -141,20 +152,24 @@ fn project_changes(
       "link",
       about="Link a repository with -R",
       positionals=number,
-      options~,
+      options=[@arg.OptionArg("team", short='T'), ..options],
     ),
     @arg.Command(
       "unlink",
       about="Unlink a repository with -R",
       positionals=number,
-      options~,
+      options=[@arg.OptionArg("team", short='T'), ..options],
     ),
     @arg.Command(
       "item-edit",
       about="Edit a draft or project item field",
+      positionals=[@arg.PositionArg("project-number")],
       options=[
+        @arg.OptionArg("field"),
+        @arg.OptionArg("url"),
+        @arg.OptionArg("value", requires=["field"]),
         ..options,
-        id,
+        @arg.OptionArg("id"),
         @arg.OptionArg("title"),
         @arg.OptionArg("body"),
         @arg.OptionArg("project-id"),
@@ -168,7 +183,8 @@ fn project_changes(
       flags=[@arg.FlagArg("clear")],
       groups=[
         @arg.ArgGroup("field-value", args=[
-          "clear", "number", "date", "iteration-id", "single-select-option-id", "text",
+          "clear", "value", "number", "date", "iteration-id", "single-select-option-id",
+          "text",
         ]),
       ],
     ),

@@ -6,23 +6,55 @@ async fn Context::labels(self : Context, action : String) -> Unit {
   let base = "repos/\{self.repository().slug()}/labels"
   let args = self.args
   if action == "list" {
-    let term = args.value("search").unwrap_or("").to_lower()
-    let rows = @ops.collect(
+    let repo = self.repository()
+    let vars : Map[String, Json] = {
+      "owner": Json::string(repo.owner),
+      "name": Json::string(repo.name),
+    }
+    let mut suffix = ""
+    if args.value("search") is Some(term) {
+      guard args.value("sort") is None && args.value("order") is None else {
+        raise Failure("cannot specify --order or --sort with --search")
+      }
+      vars["query"] = Json::string(term)
+      suffix = "?q=" + @http.percent_encode(term)
+    } else {
+      let sort = args.value("sort").unwrap_or("created")
+      let order = args.value("order").unwrap_or("asc")
+      guard sort is ("created" | "name") && order is ("asc" | "desc") else {
+        raise Failure("invalid label sort or order")
+      }
+      vars["orderBy"] = {
+        "field": Json::string(
+          if sort == "name" {
+            "NAME"
+          } else {
+            "CREATED_AT"
+          },
+        ),
+        "direction": Json::string(order.to_upper()),
+      }
+      if sort != "created" || order != "asc" {
+        suffix = "?q=sort%3A" + sort + "-" + order
+      }
+    }
+    if args.flag("web") {
+      return (self.app.io.open_url)(
+        "https://\{repo.host}/\{repo.slug()}/labels" + suffix,
+      )
+    }
+    let labels = @ops.connection(
       self.client,
-      @http.Request::get(base),
+      "query($owner:String!,$name:String!,$first:Int!,$after:String,$query:String,$orderBy:LabelOrder){repository(owner:$owner,name:$name){labels(first:$first,after:$after,query:$query,orderBy:$orderBy){nodes{id name description color isDefault} pageInfo{hasNextPage endCursor}}}}",
+      vars,
+      ["repository", "labels"],
       args.limit(),
-      keep=fn(row) {
-        term.is_empty() ||
-        @ops.text(row, "name").to_lower().contains(term) ||
-        @ops.text(row, "description").to_lower().contains(term)
-      },
     )
-    let labels = rows.map(fn(row) {
-      let fields = common_fields(row)
-      fields["isDefault"] = @ops.field(row, "default")
-      fields["id"] = @ops.field(row, "node_id")
-      Json::object(fields)
-    })
+    for label in labels {
+      if label is Object(fields) && fields.get("description") is Some(Null) {
+        fields["description"] = ""
+      }
+    }
     return self.show(Json::array(labels), row => {
       columns([
         @ops.text(row, "name"),

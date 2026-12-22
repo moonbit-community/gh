@@ -21,6 +21,32 @@ fn discussion_fields(row : Json) -> Json {
 async fn Context::discussions(self : Context, action : String) -> Unit {
   let args = self.args
   let repo = self.repository()
+  if args.flag("web") {
+    let base = "https://\{repo.host}/\{repo.slug()}/discussions"
+    if action == "view" {
+      return (self.app.io.open_url)(
+        base + "/" + @http.percent_encode(args.required("number")),
+      )
+    }
+    let terms = args.values("search").copy()
+    for key in ["category", "author", "state", "label"] {
+      for term in args.csv(key) {
+        terms.push(key + ":\"" + term + "\"")
+      }
+    }
+    if args.flag("answered") {
+      terms.push("is:answered")
+    }
+    if args.value("sort") is Some(sort) {
+      terms.push("sort:" + sort + "-" + args.value("order").unwrap_or("desc"))
+    }
+    let suffix = if terms.is_empty() {
+      ""
+    } else {
+      "?discussions_q=" + @http.percent_encode(terms.join(" "))
+    }
+    return (self.app.io.open_url)(base + suffix)
+  }
   if action == "list" {
     let rows = @ops.discussions(
       self.client,
@@ -31,6 +57,10 @@ async fn Context::discussions(self : Context, action : String) -> Unit {
       author?=args.value("author"),
       category?=args.value("category"),
       after?=args.value("after"),
+      sort=args.value("sort").unwrap_or("updated"),
+      order=args.value("order").unwrap_or("desc"),
+      labels=args.csv("label"),
+      search?=args.value("search"),
     )
     return self.show(Json::array(rows.map(discussion_fields)), row => {
       columns([
@@ -41,6 +71,45 @@ async fn Context::discussions(self : Context, action : String) -> Unit {
       ])
     })
   }
+  if action == "comment" && args.required("number").has_prefix("DC_") {
+    let id = Json::string(args.required("number"))
+    if args.flag("delete") {
+      guard args.flag("yes") else {
+        raise Failure("confirm deletion with --yes")
+      }
+      ignore(
+        self.client.graphql(
+          "mutation($id:ID!){deleteDiscussionComment(input:{id:$id}){clientMutationId}}",
+          { "id": id },
+        ),
+      )
+      return
+    }
+    let vars = { "id": id, "body": Json::string(self.body()) }
+    let query = if args.flag("edit") {
+      "mutation($id:ID!,$body:String!){result:updateDiscussionComment(input:{commentId:$id,body:$body}){comment{url}}}"
+    } else {
+      let node = self.client.graphql(
+        "query($id:ID!){node(id:$id){... on DiscussionComment{discussion{id}}}}",
+        { "id": id },
+      )
+      guard node
+        is { "node": { "discussion": { "id": discussion_id, .. }, .. }, .. } else {
+        raise Failure("invalid discussion comment")
+      }
+      vars["discussion"] = discussion_id
+      "mutation($id:ID!,$discussion:ID!,$body:String!){result:addDiscussionComment(input:{replyToId:$id,discussionId:$discussion,body:$body}){comment{url}}}"
+    }
+    let response = self.client.graphql(query, Json::object(vars))
+    guard response
+      is { "result": { "comment": { "url": String(url), .. }, .. }, .. } else {
+      raise Failure("missing comment URL")
+    }
+    return self.app.io.print(url + "\n")
+  }
+  if args.flag("edit") || args.flag("delete") {
+    raise Failure("provide a discussion comment ID")
+  }
   let number = args.value("number").map(n => @cli.positive(n, "number"))
   if action == "view" {
     let comments = if args.flag("comments") ||
@@ -49,11 +118,17 @@ async fn Context::discussions(self : Context, action : String) -> Unit {
     } else {
       0
     }
+    let order = args.value("order").unwrap_or("newest")
+    guard order is ("oldest" | "newest") else {
+      raise Failure("invalid comment order")
+    }
     let row = @ops.discussion(
       self.client,
       repo,
       number.unwrap_or_error(Failure("missing number")),
       comments~,
+      order~,
+      after?=args.value("after"),
     )
     return self.show(discussion_fields(row), row => ticket_view(row, Issue))
   }
@@ -63,7 +138,12 @@ async fn Context::discussions(self : Context, action : String) -> Unit {
     (category is None || !fields.contains("title") || !fields.contains("body")) {
     raise Failure("provide --category, --title and --body")
   }
-  guard !fields.is_empty() || category is Some(_) else {
+  let add = args.csv(if action == "create" { "label" } else { "add-label" })
+  let remove = args.csv("remove-label")
+  guard !fields.is_empty() ||
+    category is Some(_) ||
+    !add.is_empty() ||
+    !remove.is_empty() else {
     raise Failure("no changes requested")
   }
   self.app.io.print(
@@ -74,6 +154,8 @@ async fn Context::discussions(self : Context, action : String) -> Unit {
       fields,
       category?,
       comment=action == "comment",
+      add~,
+      remove~,
     ) +
     "\n",
   )

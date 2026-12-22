@@ -2,6 +2,10 @@
 package "cli/gh/internal/host/process"
 
 // Values
+pub async fn clipboard(String) -> Unit
+
+pub async fn edit(String, String) -> String
+
 pub async fn git(Array[String]) -> String
 
 pub async fn keychain_change(String, String, String?) -> Unit
@@ -9,6 +13,8 @@ pub async fn keychain_change(String, String, String?) -> Unit
 pub async fn keychain_get(String, String) -> String?
 
 pub async fn open_url(String) -> Unit
+
+pub async fn shell(String, Array[String]) -> Int32
 
 // Errors
 

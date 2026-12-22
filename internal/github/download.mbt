@@ -74,3 +74,34 @@ pub async fn Client::upload_asset(
   let req = if label is Some(text) { req.query("label", text) } else { req }
   self.check(self.exchange(req, authenticated=true))
 }
+
+///|
+pub async fn Client::attach(
+  self : Client,
+  repo_id : String,
+  name : String,
+  mime : String,
+  bytes : Bytes,
+) -> String {
+  guard public_host(self.host) &&
+    repo_id =~ re"^[1-9][0-9]*$" &&
+    self.token is Some(token) &&
+    ["gho_", "ghp_", "github_pat_", "ghu_"].any(p => token.has_prefix(p)) else {
+    raise Failure("attachments require a supported GitHub host and user token")
+  }
+  let req = @http.Request::post(
+      "https://uploads." + self.host + "/user-attachments/assets",
+    )
+    .query("repository_id", repo_id)
+    .query("name", name)
+    .query("content_type", mime)
+    .header("Content-Type", "application/octet-stream")
+    .body_bytes(bytes)
+  let reply = self.exchange(req, authenticated=true)
+  self.check(reply)
+  guard reply.json() is { "url": String(url), .. } &&
+    url.has_prefix("https://" + self.host + "/user-attachments/") else {
+    raise Failure("invalid attachment URL")
+  }
+  url
+}

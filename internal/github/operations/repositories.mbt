@@ -18,7 +18,8 @@ pub async fn repositories(
   visibility? : String,
   forks~ : Bool,
   source~ : Bool,
-  archived~ : Bool,
+  archived~ : Bool?,
+  topics~ : Array[String],
   language? : String,
 ) -> Array[Json] {
   let path = match owner {
@@ -32,7 +33,17 @@ pub async fn repositories(
   collect(client, req, limit, keep=fn(row) {
     (!forks || row is { "fork": true, .. }) &&
     (!source || row is { "fork": false, .. }) &&
-    (!archived || row is { "archived": false, .. }) &&
+    (
+      archived is None ||
+      archived.map(v => Json::boolean(v)) == Some(field(row, "archived"))
+    ) &&
+    (
+      topics.is_empty() ||
+      (
+        row is { "topics": Array(items), .. } &&
+        topics.all(t => items.contains(Json::string(t)))
+      )
+    ) &&
     (visibility is None || visibility == Some(text(row, "visibility"))) &&
     (
       language is None ||

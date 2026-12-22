@@ -35,8 +35,7 @@ pub async fn workflows(
     @http.Request::get(actions_path(repo) + "/workflows"),
     count,
     envelope="workflows",
-    keep=row => all || row is { "state": "active", .. },
-  )
+  ).filter(row => all || row is { "state": "active", .. })
 }
 
 ///|
@@ -44,13 +43,14 @@ pub async fn workflow_id(
   client : @github.Client,
   repo : @github.Repository,
   value : String,
+  all~ : Bool = true,
 ) -> String {
   if value =~ re"^[0-9]+$" ||
     value.has_suffix(".yml") ||
     value.has_suffix(".yaml") {
     return @http.percent_encode(value)
   }
-  let matches = workflows(client, repo, 1000, all=true).filter(w => {
+  let matches = workflows(client, repo, 1000, all~).filter(w => {
     text(w, "name").equal_ignore_ascii_case(value)
   })
   guard matches is [workflow] else {
@@ -83,7 +83,7 @@ pub async fn dispatch_workflow(
 
 ///|
 pub(all) enum RunAction {
-  Cancel
+  Cancel(force~ : Bool)
   Rerun(failed~ : Bool, debug~ : Bool)
   Delete
 }
@@ -97,7 +97,10 @@ pub async fn RunAction::execute(
 ) -> Unit {
   let endpoint = "\{actions_path(repo)}/runs/\{id}"
   let request = match self {
-    Cancel => @http.Request::post(endpoint + "/cancel")
+    Cancel(force~) =>
+      @http.Request::post(
+        endpoint + (if force { "/force-cancel" } else { "/cancel" }),
+      )
     Rerun(failed~, debug~) => {
       let suffix = if failed { "/rerun-failed-jobs" } else { "/rerun" }
       @http.Request::post(endpoint + suffix).body_json({

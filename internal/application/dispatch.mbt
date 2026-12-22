@@ -8,11 +8,12 @@ fn needs_repository(args : @cli.Arguments) -> Bool {
   match args.command {
     Auth | Config | Alias | Search | Status | Org | Gist | SshKey | GpgKey =>
       false
-    Project => args.action is ("link" | "unlink")
+    Project => args.action is ("link" | "unlink") && args.value("team") is None
     Repo =>
       !(args.action
       is ("create" | "list" | "license" | "gitignore" | "set-default"))
-    Variable | Secret | Ruleset => args.value("org") is None
+    Variable | Secret | Ruleset =>
+      args.value("org") is None && !args.flag("user")
     Api =>
       ["endpoint", "field"].any(key => {
         args.values(key).any(s => s.contains("{owner}") || s.contains("{repo}"))
@@ -39,9 +40,6 @@ async fn Application::dispatch(
     self.settings(args)
     return 0
   }
-  if command is Api && args.value("repo") is Some(_) {
-    raise Failure("unknown flag: --repo")
-  }
   let default_host = @github.hostname(
     (self.io.env)("GH_HOST").unwrap_or("github.com"),
   )
@@ -49,19 +47,20 @@ async fn Application::dispatch(
     self.set_default(args, default_host)
     return 0
   }
+  let checkout_view = command is Repo &&
+    action == "view" &&
+    args.repository is None
+  let mut git_error = None
   let repo = if needs_repository(args) {
-    self.resolve_repo(args.repository, default_host)
+    self.resolve_repo(args.repository, default_host, use_env=!checkout_view) catch {
+      Failure(msg) if checkout_view => {
+        git_error = Some(msg)
+        None
+      }
+      err => raise err
+    }
   } else {
     None
-  }
-  if command is Browse || (command is Repo && action == "clone") {
-    guard repo is Some(repo) else { raise Failure("specify a repository") }
-    if command is Browse {
-      self.browse(repo, args)
-    } else {
-      self.clone(repo, args)
-    }
-    return 0
   }
   let inferred_host = if command is Api {
     default_host
@@ -69,15 +68,10 @@ async fn Application::dispatch(
     repo.map(r => r.host).unwrap_or(default_host)
   }
   let host = @github.hostname(args.value("hostname").unwrap_or(inferred_host))
-  let anonymous = args.flag("anonymous")
   if command is Auth {
-    if anonymous {
-      raise Failure("--anonymous cannot be used with auth")
-    }
     return self.auth(action, host, args)
   }
-  if !anonymous &&
-    host != "github.com" &&
+  if host != "github.com" &&
     host != default_host &&
     args.value("hostname") is None &&
     self.environment_token(host) is Some(_) {
@@ -85,12 +79,21 @@ async fn Application::dispatch(
       "set GH_HOST to \{host} before sending an environment token to this host",
     )
   }
-  let credential = if anonymous { None } else { self.token(host) }
-  if credential is None && !anonymous {
+  let credential = self.token(host)
+  if credential is None {
     (self.io.stderr)(
-      "gh: run 'gh auth login' or set GH_TOKEN to authenticate\n",
+      "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\n",
     )
     return 4
+  }
+  if git_error is Some(msg) {
+    (self.io.stderr)(msg.replace_all(old="\u001b", new="") + "\n")
+    return 1
+  }
+  if command is Browse {
+    guard repo is Some(repo) else { raise Failure("specify a repository") }
+    self.browse(repo, args)
+    return 0
   }
   let client = @github.Client(
     host,

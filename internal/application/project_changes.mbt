@@ -1,6 +1,66 @@
 ///|
 async fn Context::edit_item(self : Context) -> Json {
   let args = self.args
+  if args.value("project-number") is Some(n) {
+    let project = @ops.project(
+      self.client,
+      args.value("owner").unwrap_or("@me"),
+      @cli.positive(n, "number"),
+    )
+    let project_id = @ops.field(project, "id")
+    let url = args.required("url")
+    let name = args.required("field")
+    let fields = @ops.project_rows(
+      self.client,
+      project_id,
+      @int.MAX_VALUE,
+      fields=true,
+    )
+    guard fields.filter(f => @ops.text(f, "name").equal_ignore_ascii_case(name))
+      is [field] else {
+      raise Failure("expected a unique field")
+    }
+    let items = @ops.project_rows(
+      self.client,
+      project_id,
+      @int.MAX_VALUE,
+      fields=false,
+    )
+    guard items.filter(i => @ops.text(@ops.field(i, "content"), "url") == url)
+      is [item] else {
+      raise Failure("expected a unique project item")
+    }
+    let input = {
+      "projectId": project_id,
+      "itemId": @ops.field(item, "id"),
+      "fieldId": @ops.field(field, "id"),
+    }
+    let clear = args.flag("clear")
+    if !clear {
+      let raw = args.required("value")
+      input["value"] = match @ops.text(field, "dataType") {
+        "TEXT" => { "text": Json::string(raw) }
+        "DATE" => { "date": Json::string(raw) }
+        "NUMBER" => {
+          let num = @json.parse(raw)
+          guard num is Number(_) else { raise Failure("expected number") }
+          { "number": num }
+        }
+        "SINGLE_SELECT" => {
+          guard field is { "options": Array(options), .. } &&
+            options.filter(v => {
+              @ops.text(v, "name").equal_ignore_ascii_case(raw)
+            })
+            is [option] else {
+            raise Failure("unknown option")
+          }
+          { "singleSelectOptionId": @ops.field(option, "id") }
+        }
+        _ => raise Failure("unsupported project field type")
+      }
+    }
+    return @ops.ProjectChange::submit(EditField(clear~), self.client, input)
+  }
   let id = Json::string(args.required("id"))
   let inputs : Map[String, Json] = Map([])
   copy_strings(args, inputs, [("title", "title"), ("body", "body")])
@@ -57,6 +117,22 @@ async fn Context::change_project(
       } else {
         ArchiveItem(undo~)
       }
+    }
+    "link" | "unlink" if args.value("team") is Some(team) => {
+      guard args.value("repo") is None else {
+        raise Failure("choose either --repo or --team")
+      }
+      let org = args.required("owner")
+      let result = self.client.request(
+        @http.Request::get(
+          "orgs/" +
+          @http.percent_encode(org) +
+          "/teams/" +
+          @http.percent_encode(team),
+        ),
+      )
+      fields["teamId"] = @ops.field(result, "node_id")
+      Team(undo=action == "unlink")
     }
     "link" | "unlink" => {
       guard args.value("repo") is Some(_) else {

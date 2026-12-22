@@ -16,11 +16,12 @@ pub async fn Store::accounts(Self) -> Map[String, Array[String]]
 pub async fn Store::activate(Self, String, String, String, plaintext~ : Bool, protocol? : String) -> Unit
 pub async fn Store::aliases(Self) -> Map[String, String]
 pub async fn Store::change_alias(Self, String, String?, clobber~ : Bool) -> Unit
+pub async fn Store::clear_aliases(Self) -> Unit
 pub async fn Store::credential(Self, String, String?) -> (String, String)?
-pub async fn Store::git_protocol(Self, String?) -> String
 pub async fn Store::import_aliases(Self, String, clobber~ : Bool) -> Unit
 pub async fn Store::logout(Self, String, String?) -> Unit
-pub async fn Store::set_git_protocol(Self, String?, String) -> Unit
+pub async fn Store::set(Self, String?, String, String) -> Unit
+pub async fn Store::settings(Self, String?) -> Map[String, String]
 pub async fn Store::switch_user(Self, String, String) -> Unit
 
 // Type aliases

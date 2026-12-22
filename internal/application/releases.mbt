@@ -101,13 +101,25 @@ async fn Context::releases(self : Context, action : String) -> Unit {
     return
   }
   if action == "list" {
+    let order = args.value("order").unwrap_or("desc")
+    guard order is ("asc" | "desc") else {
+      raise Failure("invalid release order")
+    }
     let rows = @ops.releases(
       self.client,
       repo,
-      args.limit(),
+      if order == "asc" {
+        @int.MAX_VALUE
+      } else {
+        args.limit()
+      },
       exclude_drafts=args.flag("exclude-drafts"),
       exclude_prereleases=args.flag("exclude-pre-releases"),
     )
+    if order == "asc" {
+      rows.rev_in_place()
+    }
+    let rows = rows[:rows.length().min(args.limit())].to_owned()
     let latest = if !rows.is_empty() &&
       (args.value("json") is None || args.csv("json").contains("isLatest")) {
       @ops.latest_tag(self.client, repo)
@@ -168,18 +180,59 @@ async fn Context::releases(self : Context, action : String) -> Unit {
         @http.Request::delete("repos/\{repo.slug()}/releases/\{id}"),
       ),
     )
+    if args.flag("cleanup-tag") {
+      ignore(
+        self.client.request(
+          @http.Request::delete(
+            "repos/\{repo.slug()}/git/refs/tags/" + @http.percent_encode(tag),
+          ),
+        ),
+      )
+    }
     return
   }
+  let new_tag = args.value("new-tag").unwrap_or(tag)
   if args.flag("verify-tag") {
     ignore(
       self.client.request(
         @http.Request::get(
-          "repos/\{repo.slug()}/git/ref/tags/\{@http.percent_encode(tag)}",
+          "repos/\{repo.slug()}/git/ref/tags/\{@http.percent_encode(new_tag)}",
         ),
       ),
     )
   }
   let fields : Map[String, Json] = Map([])
+  copy_strings(args, fields, [
+    ("discussion-category", "discussion_category_name"),
+    ("new-tag", "tag_name"),
+  ])
+  if args.flag_value("latest") is Some(value) {
+    fields["make_latest"] = Json::string(value.to_string())
+  }
+  if args.flag("fail-on-no-commits") &&
+    @ops.latest_tag(self.client, repo) is Some(last) {
+    let target = match args.value("target") {
+      Some(name) => name
+      None => @ops.text(@ops.repository(self.client, repo), "default_branch")
+    }
+    let compare = "repos/\{repo.slug()}/compare/" +
+      @http.percent_encode(last) +
+      "..." +
+      @http.percent_encode(target)
+    if self.client.request(@http.Request::get(compare))
+      is { "ahead_by": Number(0, ..), .. } {
+      raise Failure("no commits since the last release")
+    }
+  }
+  if args.flag("notes-from-tag") {
+    guard !tag.has_prefix("-") else { raise Failure("invalid tag") }
+    let refname = "refs/tags/" + tag
+    let message = (self.app.io.git)([
+      "for-each-ref", "--format=%(contents)", refname,
+    ])
+    guard !message.is_empty() else { raise Failure("could not find local tag") }
+    fields["body"] = Json::string(message)
+  }
   for
     (key, target) in [
       ("title", "name"),
@@ -202,6 +255,28 @@ async fn Context::releases(self : Context, action : String) -> Unit {
     if args.flag_value(key) is Some(v) {
       fields[target] = Json::boolean(v)
     }
+  }
+  if args.value("notes-start-tag") is Some(last) {
+    let params = {
+      "tag_name": Json::string(tag),
+      "previous_tag_name": Json::string(last),
+    }
+    copy_strings(args, params, [("target", "target_commitish")])
+    let generated = self.client.request(
+      @http.Request::post("repos/\{repo.slug()}/releases/generate-notes").body_json(
+        Json::object(params),
+      ),
+    )
+    guard generated is { "body": String(notes), .. } else {
+      raise Failure("missing generated notes")
+    }
+    let prefix = if fields.get("body") is Some(String(body)) {
+      body + "\n\n"
+    } else {
+      ""
+    }
+    fields["body"] = Json::string(prefix + notes)
+    fields.remove("generate_release_notes")
   }
   self.app.io.print(
     @ops.update_release(

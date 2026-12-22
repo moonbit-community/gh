@@ -64,6 +64,15 @@ async fn Context::repos(self : Context, action : String) -> Unit {
   if action == "sync" {
     return self.sync_repo()
   }
+  if action == "clone" {
+    let repo = self.repository()
+    let info = if args.flag("no-upstream") {
+      Json::null()
+    } else {
+      @ops.repository(self.client, repo)
+    }
+    return self.app.clone(repo, args, info)
+  }
   if action == "view" {
     let repo = self.repository()
     let branch = args.value("branch")
@@ -112,7 +121,12 @@ async fn Context::repos(self : Context, action : String) -> Unit {
       visibility?=args.value("visibility"),
       forks=args.flag("fork"),
       source=args.flag("source"),
-      archived=args.flag("no-archived"),
+      archived=if args.flag("no-archived") {
+        Some(false)
+      } else {
+        args.flag_value("archived")
+      },
+      topics=args.csv("topic"),
       language?=args.value("language"),
     )
     self.show(Json::array(rows.map(repo_fields)), fn(row) {

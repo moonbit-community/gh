@@ -12,12 +12,19 @@ pub async fn Application::run(
   argv : ArrayView[String],
 ) -> Int32 {
   try {
-    let expansion = if @cli.alias_name(argv) is Some(name) {
-      self.config.aliases().get(name)
+    let name = @cli.alias_name(argv)
+    let aliases = if name is Some(_) ||
+      argv is ([] | ["-h"] | ["--help"] | ["help", ..]) {
+      self.config.aliases()
     } else {
-      None
+      Map([])
     }
-    match @cli.parse(argv, expansion?) {
+    if name is Some(name) &&
+      aliases.get(name) is Some(command) &&
+      command.strip_prefix("!") is Some(script) {
+      return (self.io.shell)(script.to_owned(), argv[1:].to_owned())
+    }
+    match @cli.parse(argv, aliases~) {
       Display(text) => {
         self.io.print(text)
         0

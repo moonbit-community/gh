@@ -1,12 +1,18 @@
 ///|
 async fn Context::variables(self : Context, action : String) -> Unit {
   let args = self.args
-  let app = args.value("app").unwrap_or("actions")
-  guard app is ("actions" | "dependabot") &&
+  let user = args.flag("user")
+  let app = args
+    .value("app")
+    .unwrap_or(if user { "codespaces" } else { "actions" })
+  guard app is ("actions" | "dependabot" | "codespaces" | "agents") &&
+    (!user || app == "codespaces") &&
     (app == "actions" || args.value("env") is None) else {
     raise Failure("invalid secret application or scope")
   }
-  let scope = if args.value("org") is Some(org) {
+  let scope = if user {
+    "user/codespaces"
+  } else if args.value("org") is Some(org) {
     "orgs/\{@http.percent_encode(org)}/\{app}"
   } else if args.value("env") is Some(env) {
     "repos/\{self.repository().slug()}/environments/\{@http.percent_encode(env)}"
@@ -34,7 +40,53 @@ async fn Context::variables(self : Context, action : String) -> Unit {
       },
     )
   }
-  let name = args.required("name")
+  if action == "set" && args.value("env-file") is Some(path) {
+    let pairs : Map[String, String] = Map([])
+    for raw in @utf8.decode((self.app.io.read)(path)).split("\n") {
+      let line = raw.trim()
+      if line.is_empty() || line.has_prefix("#") {
+        continue
+      }
+      guard line.split_once("=") is Some((left, right)) else {
+        raise Failure("expected NAME=VALUE")
+      }
+      let name = left
+        .trim()
+        .strip_prefix("export ")
+        .unwrap_or(left.trim())
+        .trim()
+        .to_owned()
+      guard name =~ re"^[a-zA-Z_][a-zA-Z0-9_]*$" else {
+        raise Failure("invalid variable name")
+      }
+      let value = right.trim()
+      pairs[name] = if value.length() >= 2 &&
+        (
+          (value.has_prefix("\"") && value.has_suffix("\"")) ||
+          (value.has_prefix("'") && value.has_suffix("'"))
+        ) {
+        value[1:value.length() - 1].to_owned()
+      } else {
+        value.before(" #").unwrap_or(value).trim_end().to_owned()
+      }
+    }
+    for name, value in pairs {
+      self.variable(action, base, name, Some(value))
+    }
+    return
+  }
+  self.variable(action, base, args.required("name"), args.value("body"))
+}
+
+///|
+async fn Context::variable(
+  self : Context,
+  action : String,
+  base : String,
+  name : String,
+  value : String?,
+) -> Unit {
+  let args = self.args
   guard name =~ re"^[a-zA-Z_][a-zA-Z0-9_]*$" else {
     raise Failure("invalid name")
   }
@@ -49,15 +101,49 @@ async fn Context::variables(self : Context, action : String) -> Unit {
     }
     "set" => {
       let body : Map[String, Json] = Map([])
-      if args.value("org") is Some(_) {
-        let visibility = args.value("visibility").unwrap_or("private")
-        guard visibility is ("all" | "private") else {
-          raise Failure("expected all or private")
+      let repos = args.csv("repos")
+      let org = args.value("org")
+      let user = args.flag("user")
+      let selected = !repos.is_empty() || args.flag("no-repos-selected")
+      if org is Some(_) {
+        let visibility = args
+          .value("visibility")
+          .unwrap_or(if selected { "selected" } else { "private" })
+        guard (visibility == "selected" && selected) ||
+          (visibility is ("all" | "private") && !selected) else {
+          raise Failure("invalid repository visibility")
         }
         body["visibility"] = Json::string(visibility)
       }
+      if selected {
+        guard org is Some(_) || user else {
+          raise Failure("selected repositories require --org or --user")
+        }
+        let ids = []
+        for repo in repos {
+          let slug = if org is Some(owner) && !repo.contains("/") {
+            owner + "/" + repo
+          } else {
+            repo
+          }
+          let parsed = @github.Repository::parse(
+            slug,
+            default_host=self.client.host,
+          )
+          guard parsed.host == self.client.host &&
+            (org is None || org == Some(parsed.owner)) else {
+            raise Failure("repository is outside the organization")
+          }
+          let row = @ops.repository(self.client, parsed)
+          guard row is { "id": Number(_) as id, .. } else {
+            raise Failure("missing repository ID")
+          }
+          ids.push(id)
+        }
+        body["selected_repository_ids"] = Json::array(ids)
+      }
       if args.command is Secret {
-        let raw = match args.value("body") {
+        let raw = match value {
           Some(s) => @utf8.encode(s)
           None => {
             let bytes = (self.app.io.read)("-")
@@ -88,7 +174,7 @@ async fn Context::variables(self : Context, action : String) -> Unit {
         )
         return
       }
-      let content = match args.value("body") {
+      let content = match value {
         Some(s) => s
         None =>
           @utf8.decode((self.app.io.read)("-"))

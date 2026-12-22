@@ -22,6 +22,11 @@ async fn Context::templates(
   let row = self.client.request(
     @http.Request::get(base + "/" + @http.percent_encode(key)),
   )
+  if self.args.flag("web") {
+    return (self.app.io.open_url)(
+      "https://choosealicense.com/licenses/" + @http.percent_encode(key),
+    )
+  }
   let content = @ops.field(row, if license { "body" } else { "source" })
   guard content is String(source) else {
     raise Failure("missing template content")
@@ -37,6 +42,11 @@ async fn Context::repo_resource(
 ) -> Unit {
   if resource is ("license" | "gitignore") {
     return self.templates(resource, action)
+  }
+  if self.args.flag("web") {
+    return (self.app.io.open_url)(
+      "https://\{self.client.host}/\{self.repository().slug()}/settings/key_links",
+    )
   }
   let args = self.args
   let link = resource == "autolink"

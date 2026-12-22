@@ -85,11 +85,12 @@ pub async fn Ticket::view(
   client : @github.Client,
   repo : @github.Repository,
   number : Int32,
+  allow_pull~ : Bool = false,
 ) -> Json {
   let result = client.request(
     @http.Request::get("\{self.path(repo)}/\{number}"),
   )
-  if self == Issue && result is { "pull_request": _, .. } {
+  if !allow_pull && self == Issue && result is { "pull_request": _, .. } {
     raise Failure("expected an issue, got a pull request")
   }
   guard result is { "number": Number(_), "title": String(_), .. } else {

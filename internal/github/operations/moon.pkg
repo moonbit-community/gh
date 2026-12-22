@@ -1,4 +1,6 @@
 import {
+  "moonbitlang/core/int",
+  "moonbitlang/core/string",
   "cli/gh/internal/github",
   "gaato/mttp_core" @http,
   "moonrockz/sigstore",

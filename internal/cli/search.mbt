@@ -3,6 +3,9 @@ pub fn qualifiers(kind : String) -> Array[String] {
   match kind {
     "issues" | "prs" =>
       [
+        "app",
+        "reactions",
+        "team-mentions",
         "assignee",
         "author",
         "closed",
@@ -23,21 +26,24 @@ pub fn qualifiers(kind : String) -> Array[String] {
         "visibility",
         ..if kind == "prs" {
           [
-            "base", "head", "review", "review-requested", "reviewed-by", "merged-at",
+            "checks", "base", "head", "review", "review-requested", "reviewed-by",
+            "merged-at",
           ]
         } else {
-          []
+          ["search-type"]
         },
       ]
     "repos" =>
       [
-        "created", "forks", "language", "license", "match", "owner", "size", "stars",
-        "topic", "updated", "visibility",
+        "followers", "good-first-issues", "help-wanted-issues", "include-forks",
+        "number-topics", "created", "forks", "language", "license", "match", "owner",
+        "size", "stars", "topic", "updated", "visibility",
       ]
     "commits" =>
       [
-        "author", "author-date", "author-email", "author-name", "committer", "committer-date",
-        "committer-email", "committer-name", "hash", "owner", "parent", "tree",
+        "visibility", "author", "author-date", "author-email", "author-name", "committer",
+        "committer-date", "committer-email", "committer-name", "hash", "owner", "parent",
+        "tree",
       ]
     _ => ["extension", "filename", "language", "match", "owner", "size"]
   }
@@ -48,9 +54,16 @@ fn search_command(cmd : String) -> @arg.Command {
   let commands = []
   for kind in ["repos", "issues", "prs", "code", "commits"] {
     let filters = qualifiers(kind).map(key => @arg.OptionArg(key, action=Append))
+    let ticket_filters = [
+      for
+        name in [
+          "archived", "locked", "no-assignee", "no-label", "no-milestone", "no-project",
+        ] => @arg.FlagArg(name)
+    ]
     let flags = match kind {
-      "issues" => [@arg.FlagArg("include-prs")]
-      "prs" => [@arg.FlagArg("draft"), @arg.FlagArg("merged")]
+      "commits" => [@arg.FlagArg("merge")]
+      "issues" => [..ticket_filters, @arg.FlagArg("include-prs")]
+      "prs" => [..ticket_filters, @arg.FlagArg("draft"), @arg.FlagArg("merged")]
       "repos" => [@arg.FlagArg("archived"), @arg.FlagArg("fork")]
       _ => []
     }
@@ -68,7 +81,7 @@ fn search_command(cmd : String) -> @arg.Command {
           @arg.OptionArg("sort"),
           @arg.OptionArg("order"),
         ],
-        flags~,
+        flags=[web_flag, ..flags],
       ),
     )
   }

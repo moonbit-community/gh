@@ -53,8 +53,8 @@ async fn Context::keys(self : Context, action : String) -> Unit {
         fields["armored_public_key"] = Json::string(key)
       } else {
         fields["key"] = Json::string(self.ssh_public_key(path))
-        copy_strings(args, fields, [("title", "title")])
       }
+      copy_strings(args, fields, [("title", "title")])
       ignore(
         self.client.request(
           @http.Request::post(endpoint).body_json(Json::object(fields)),

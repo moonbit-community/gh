@@ -8,6 +8,7 @@ pub(all) enum ProjectChange {
   ArchiveItem(undo~ : Bool)
   Template(undo~ : Bool)
   Link(undo~ : Bool)
+  Team(undo~ : Bool)
   EditDraft
   EditField(clear~ : Bool)
 }
@@ -47,6 +48,15 @@ pub async fn ProjectChange::submit(
           "MarkProjectV2AsTemplate"
         },
         "projectV2{id number title url}",
+      )
+    Team(undo~) =>
+      (
+        if undo {
+          "UnlinkProjectV2FromTeam"
+        } else {
+          "LinkProjectV2ToTeam"
+        },
+        "team{id name url}",
       )
     Link(undo~) =>
       (

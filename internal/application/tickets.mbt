@@ -60,7 +60,24 @@ fn ticket_row(row : Json, kind : @ops.Ticket) -> String {
     } else {
       state
     }
-    columns([id, title, @ops.text(row, "headRefName"), status, updated])
+    let branch = @ops.text(row, "headRefName")
+    let label = @ops.text(@ops.field(row, "head"), "label")
+    let cross = @ops.text(
+        @ops.field(@ops.field(row, "head"), "repo"),
+        "full_name",
+      ) !=
+      @ops.text(@ops.field(@ops.field(row, "base"), "repo"), "full_name")
+    columns([
+      id,
+      title,
+      if cross && !label.is_empty() {
+        label
+      } else {
+        branch
+      },
+      status,
+      @ops.text(row, "createdAt"),
+    ])
   } else {
     columns([
       id,
@@ -106,10 +123,39 @@ fn ticket_view(row : Json, kind : @ops.Ticket) -> String {
 async fn Context::ticket_list(self : Context, kind : @ops.Ticket) -> Unit {
   let args = self.args
   let filters = args.values("search").copy()
-  for name in ["assignee", "author", "label"] {
-    for term in args.csv(name) {
+  for
+    key in [
+      "assignee", "author", "label", "milestone", "type", "mention", "app",
+    ] {
+    for term in args.csv(key) {
+      let name = match key {
+        "mention" => "mentions"
+        "app" => "author"
+        _ => key
+      }
+      let term = if key == "app" { "app/" + term } else { term }
       filters.push("\{name}:\"\{term}\"")
     }
+  }
+  if args.flag("web") {
+    let repo = self.repository()
+    let page = if kind == Pull { "pulls" } else { "issues" }
+    let state = args.value("state").unwrap_or("open")
+    if state != "all" {
+      filters.push("is:" + state)
+    }
+    if args.flag("draft") {
+      filters.push("draft:true")
+    }
+    for key in ["base", "head"] {
+      if args.value(key) is Some(value) {
+        filters.push(key + ":" + value)
+      }
+    }
+    return (self.app.io.open_url)(
+      "https://\{repo.host}/\{repo.slug()}/\{page}?q=" +
+      @http.percent_encode(filters.join(" ")),
+    )
   }
   let rows = kind.list(
     self.client,
@@ -133,15 +179,12 @@ async fn Context::ticket_rows(
 ) -> Array[Json] {
   let out = []
   let keys = self.args.csv("json")
-  let need_detail = self.args.flag("anonymous") &&
-    keys.any(key => key is ("changedFiles" | "additions" | "deletions"))
   let need_refs = keys.is_empty() ||
     keys.any(key => {
       key.has_prefix("head") || key.has_prefix("base") || key == "mergedAt"
     })
   for row in rows {
-    let item = if kind == Pull &&
-      ((need_refs && row is { "pull_request": _, .. }) || need_detail) {
+    let item = if kind == Pull && need_refs && row is { "pull_request": _, .. } {
       kind.view(
         self.client,
         self.repository(),
@@ -184,7 +227,13 @@ async fn Context::ticket_view(
   number : Int32,
 ) -> Unit {
   let repo = self.repository()
-  let data = ticket_fields(kind.view(self.client, repo, number))
+  let raw = kind.view(self.client, repo, number, allow_pull=true)
+  let kind : @ops.Ticket = if raw is { "pull_request": _, .. } {
+    Pull
+  } else {
+    kind
+  }
+  let data = ticket_fields(raw)
   let keys = self.args.csv("json")
   kind.enrich(self.client, repo, keys, [data])
   if self.args.flag("comments") || keys.contains("comments") {
@@ -230,6 +279,8 @@ async fn Context::tickets(
     let route = if kind == Issue { "issues" } else { "pull" }
     let suffix = if action == "checks" {
       "/checks"
+    } else if action == "comment" {
+      "#issuecomment-new"
     } else if action == "diff" {
       "/files"
     } else {
@@ -252,13 +303,42 @@ async fn Context::tickets(
           @ops.text(@ops.field(row, "ref"), "name")
         })
       } else {
+        let target = if args.value("branch-repo") is Some(value) {
+          @github.Repository::parse(value, default_host=repo.host)
+        } else {
+          repo
+        }
+        guard target.host == repo.host else {
+          raise Failure("branch repository must be on the same host")
+        }
         let branch = @ops.develop(
           self.client,
           repo,
           n,
+          target~,
           base?=args.value("base"),
           name?=args.value("name"),
         )
+        if args.flag("checkout") || args.value("worktree") is Some(_) {
+          ignore((self.app.io.git)(["check-ref-format", "--branch", branch]))
+          ignore(
+            (self.app.io.git)([
+              "fetch",
+              "--",
+              self.app.remote_url(target),
+              "refs/heads/" + branch,
+            ]),
+          )
+          if args.value("worktree") is Some(path) {
+            ignore(
+              (self.app.io.git)([
+                "worktree", "add", "-b", branch, "--", path, "FETCH_HEAD",
+              ]),
+            )
+          } else {
+            ignore((self.app.io.git)(["switch", "-c", branch, "FETCH_HEAD"]))
+          }
+        }
         self.app.io.print(branch + "\n")
       }
     "revert" => {
@@ -291,7 +371,19 @@ async fn Context::tickets(
         reason?=args.value("reason"),
       )
     "edit" => {
-      let fields = self.content()
+      let original = if args.value("attach") is Some(_) &&
+        args.value("body") is None &&
+        args.value("body-file") is None {
+        @ops.text(kind.view(self.client, repo, n), "body")
+      } else {
+        ""
+      }
+      let fields = self.content(original~)
+      if args.flag("remove-type") {
+        fields["type"] = Json::null()
+      } else if args.value("type") is Some(name) {
+        fields["type"] = Json::string(name)
+      }
       if args.value("base") is Some(base) {
         fields["base"] = Json::string(base)
       }
@@ -316,28 +408,45 @@ async fn Context::tickets(
           reason.replace_all(old=" ", new="_"),
         )
       }
+      if args.value("duplicate-of") is Some(value) {
+        let other = @ops.issue_reference(repo, value)
+        guard other.0.slug() != repo.slug() || other.1 != n else {
+          raise Failure("cannot close an issue as a duplicate of itself")
+        }
+        let current = kind.view(self.client, repo, n)
+        let duplicate = kind.view(self.client, other.0, other.1)
+        if args.value("comment") is Some(body) {
+          ignore(@ops.comment(self.client, repo, n, body))
+        }
+        ignore(
+          self.client.graphql(
+            "mutation($input:CloseIssueInput!){closeIssue(input:$input){issue{id}}}",
+            {
+              "input": {
+                "issueId": @ops.field(current, "node_id"),
+                "stateReason": "DUPLICATE",
+                "duplicateIssueId": @ops.field(duplicate, "node_id"),
+              },
+            },
+          ),
+        )
+        return
+      }
+      let cleanup = if args.flag("delete-branch") {
+        Some(self.pull_head(n))
+      } else {
+        None
+      }
       if args.value("comment") is Some(body) {
         ignore(@ops.comment(self.client, repo, n, body))
       }
       ignore(kind.edit(self.client, repo, n, fields))
-    }
-    "comment" =>
-      self.app.io.print(@ops.comment(self.client, repo, n, self.body()) + "\n")
-    "diff" =>
-      if args.flag("name-only") {
-        let files = @ops.collect(
-          self.client,
-          @http.Request::get("\{kind.path(repo)}/\{n}/files"),
-          @int.MAX_VALUE,
-        )
-        for file in files {
-          self.app.io.print(@ops.text(file, "filename") + "\n")
-        }
-      } else {
-        (self.app.io.stdout)(
-          @ops.diff(self.client, repo, n, patch=args.flag("patch")),
-        )
+      if cleanup is Some((head, base, oid)) {
+        self.delete_merged_branch(repo, head, base, oid)
       }
+    }
+    "comment" => self.ticket_comment(n)
+    "diff" => self.pull_diff(n)
     "merge" => self.merge_pull(n)
     "review" => {
       let event = if args.flag("approve") {

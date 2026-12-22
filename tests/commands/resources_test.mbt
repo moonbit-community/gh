@@ -188,3 +188,182 @@ async test "local commands need no credentials or git" {
     assert_true(r.requests.is_empty())
   }
 }
+
+///|
+async test "label order is requested on the server before limiting results" {
+  let r = invoke(["label", "ls", "-L", "1", "--json", "name"], replies=[
+    ok({
+      "data": {
+        "repository": {
+          "labels": {
+            "nodes": [{ "name": "bug" }],
+            "pageInfo": { "hasNextPage": false },
+          },
+        },
+      },
+    }),
+  ])
+  assert_true(
+    r.body(0)
+    is {
+      "variables": {
+        "first": Number(1, ..),
+        "orderBy": { "field": "CREATED_AT", "direction": "ASC", .. },
+        ..
+      },
+      ..
+    },
+  )
+  assert_true(@json.parse(r.text()) == [{ "name": "bug" }])
+  assert_eq(
+    invoke(["label", "list", "--sort", "name", "--search", "x"]).code,
+    1,
+  )
+}
+
+///|
+async test "repository topic edits preserve unrelated topics and honor explicit false settings" {
+  let r = invoke(
+    [
+      "repo", "edit", "--add-topic", "moon", "--remove-topic", "old", "--enable-squash-merge=false",
+      "--enable-projects",
+    ],
+    replies=[ok({ "names": ["old", "other"] }), ok({}), ok({})],
+  )
+  assert_eq(r.code, 0)
+  assert_true(r.body(1) == { "names": ["other", "moon"] })
+  assert_true(
+    r.body(2) == { "allow_squash_merge": false, "has_projects": true },
+  )
+}
+
+///|
+async test "release tag validation uses the new tag while resolving the old release" {
+  let r = invoke(
+    ["release", "edit", "v1", "--tag", "v2", "--latest=false", "--verify-tag"],
+    replies=[
+      ok({}),
+      ok({ "tag_name": "v1", "id": 4 }),
+      ok({ "html_url": "release" }),
+    ],
+  )
+  assert_eq(r.code, 0)
+  assert_true(r.requests[0].request.url.has_suffix("/git/ref/tags/v2"))
+  assert_true(r.requests[1].request.url.has_suffix("/releases/tags/v1"))
+  assert_true(r.body(2) == { "tag_name": "v2", "make_latest": "false" })
+}
+
+///|
+async test "secret and variable file input is validated before uploading any values" {
+  let r = invoke(
+    ["variable", "set", "-f", "-"],
+    input=b"FIRST=foo\nSECOND='a=b'\n",
+    replies=[ok({}), ok({}), ok({}), ok({})],
+  )
+  assert_true(r.body(1) == { "name": "FIRST", "value": "foo" })
+  assert_true(r.body(3) == { "name": "SECOND", "value": "a=b" })
+  assert_eq(
+    invoke(["secret", "set", "-f", "-"], input=b"A=one\ninvalid\n").code,
+    1,
+  )
+}
+
+///|
+async test "web search sends filters to the browser and does not request the API" {
+  let browser = []
+  let r = invoke(
+    [
+      "search", "prs", "--web", "--app", "bot", "--no-assignee", "--checks", "failure",
+    ],
+    browser~,
+  )
+  assert_eq(r.code, 0)
+  assert_true(browser[0].contains("no%3Aassignee"))
+  assert_true(browser[0].contains("status%3Afailure"))
+}
+
+///|
+async test "skip-existing avoids both the download and the write" {
+  let files = { "./tool": b"original" }
+  let r = invoke(["release", "download", "v1", "--skip-existing"], files~, replies=[
+    ok({ "tag_name": "v1", "assets": [{ "id": 1, "name": "tool" }] }),
+  ])
+  assert_eq(r.code, 0)
+  assert_eq(files["./tool"], b"original")
+}
+
+///|
+async test "named project edits resolve the item URL and field value before updating" {
+  let r = invoke(
+    [
+      "project", "item-edit", "3", "--owner", "acme", "--field", "Status", "--value",
+      "Done", "--url", "https://github.com/acme/widgets/issues/1",
+    ],
+    replies=[
+      ok({ "data": { "owner": { "id": "O" } } }),
+      ok({ "data": { "node": { "projectV2": { "id": "P" } } } }),
+      ok({
+        "data": {
+          "node": {
+            "fields": {
+              "nodes": [
+                {
+                  "id": "F",
+                  "dataType": "SINGLE_SELECT",
+                  "name": "Status",
+                  "options": [{ "id": "S", "name": "Done" }],
+                },
+              ],
+              "pageInfo": { "hasNextPage": false },
+            },
+          },
+        },
+      }),
+      ok({
+        "data": {
+          "node": {
+            "items": {
+              "nodes": [
+                {
+                  "id": "I",
+                  "content": {
+                    "url": "https://github.com/acme/widgets/issues/1",
+                  },
+                },
+              ],
+              "pageInfo": { "hasNextPage": false },
+            },
+          },
+        },
+      }),
+      ok({ "data": { "result": { "value": { "id": "I" } } } }),
+    ],
+  )
+  assert_eq(r.code, 0)
+  assert_true(
+    r.body(4)
+    is {
+      "variables": {
+        "input": {
+          "itemId": "I",
+          "fieldId": "F",
+          "projectId": "P",
+          "value": { "singleSelectOptionId": "S", .. },
+          ..
+        },
+        ..
+      },
+      ..
+    },
+  )
+}
+
+///|
+async test "discussion comment deletion requires confirmation and uses the comment ID" {
+  assert_eq(invoke(["discussion", "comment", "DC_1", "--delete"]).code, 1)
+  let r = invoke(["discussion", "comment", "DC_1", "--delete", "--yes"], replies=[
+    ok({ "data": { "deleteDiscussionComment": { "clientMutationId": null } } }),
+  ])
+  assert_eq(r.code, 0)
+  assert_true(r.body(0) is { "variables": { "id": "DC_1", .. }, .. })
+}

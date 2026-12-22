@@ -6,6 +6,10 @@ async fn main {
     backend,
     io: {
       env: @env.get_env_var,
+      shell: @host_process.shell,
+      clipboard: @host_process.clipboard,
+      edit: @host_process.edit,
+      exists: path => @fs.exists(path),
       git: @host_process.git,
       open_url: @host_process.open_url,
       read: @host_wasm.read,

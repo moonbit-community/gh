@@ -54,11 +54,11 @@ async test "plaintext credentials belong to one user and switching only changes 
   assert_true(
     config.credential(host, None) == Some(("first-token", "hosts.yml")),
   )
-  config.set_git_protocol(None, "https")
-  assert_eq(config.git_protocol(Some(host)), "ssh")
+  config.set(None, "git_protocol", "https")
+  assert_eq(config.settings(Some(host))["git_protocol"], "ssh")
   config.change_alias("mine", Some("pr list --author @me"), clobber=false)
   assert_eq(config.aliases()["mine"], "pr list --author @me")
-  assert_eq(config.git_protocol(None), "https")
+  assert_eq(config.settings(None)["git_protocol"], "https")
 }
 
 ///|

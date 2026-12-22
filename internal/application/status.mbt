@@ -66,11 +66,25 @@ async fn Context::status(self : Context) -> Unit {
       payload[field] = Json::array(data.map(row => select_fields(row, keys)))
       continue
     }
+    if self.args.flag("conflict-status") {
+      @ops.Ticket::enrich(
+        Pull,
+        self.client,
+        self.repository(),
+        ["mergeable"],
+        rows,
+      )
+    }
     self.app.io.print(title + "\n")
     for row in rows {
       let slug = @ops.text(row, "repository_url").after("/repos/").unwrap_or("")
+      let conflict = if row is { "mergeable": "CONFLICTING", .. } {
+        " (merge conflicts)"
+      } else {
+        ""
+      }
       self.app.io.print(
-        "  \{slug}#\{@ops.text(row,"number")}\t\{clean(@ops.text(row,"title"))}\n",
+        "  \{slug}#\{@ops.text(row,"number")}\t\{clean(@ops.text(row,"title"))}\{conflict}\n",
       )
     }
     self.app.io.print("\n")

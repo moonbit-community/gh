@@ -1,4 +1,6 @@
 import {
+  "moonbitlang/core/async/fs",
+  "sjq497/shellwords",
   "moonbitlang/core/async",
   "moonbitlang/core/async/process" @subprocess,
   "moonbitlang/core/encoding/base64",

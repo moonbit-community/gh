@@ -119,3 +119,88 @@ async test "ready mutation uses the actual node id" {
   assert_true(r.requests[0].request.url.has_suffix("/owner/other/pulls/8"))
   assert_true(r.body(1) is { "variables": { "id": "node8", .. }, .. })
 }
+
+///|
+async test "run list uses the workflow's current name and measures from start to completion" {
+  let r = invoke(["run", "ls", "--all", "--status", "failure", "-L", "1"], replies=[
+    ok({
+      "workflow_runs": [
+        {
+          "id": 50955985801,
+          "workflow_id": 17,
+          "status": "completed",
+          "conclusion": "failure",
+          "display_title": "Build",
+          "name": "old",
+          "head_branch": "main",
+          "event": "push",
+          "created_at": "2026-12-20T11:00:00Z",
+          "run_started_at": "2026-12-20T11:00:24Z",
+          "updated_at": "2026-12-20T12:00:25Z",
+        },
+      ],
+    }),
+    ok({
+      "workflows": [{ "id": 17, "name": "CI", "state": "disabled_manually" }],
+    }),
+  ])
+  assert_eq(r.code, 0)
+  assert_eq(
+    r.text(),
+    "completed\tfailure\tBuild\tCI\tmain\tpush\t50955985801\t1h0m1s\t2026-12-20T11:00:24Z\n",
+  )
+}
+
+///|
+async test "workflow limits count disabled workflows before filtering" {
+  let result = invoke(["workflow", "list", "-L", "2", "--json", "id"], replies=[
+    page(
+      {
+        "workflows": [
+          { "id": 5, "state": "disabled_manually" },
+          { "id": 6, "state": "active" },
+        ],
+      },
+      "https://api.github.com/repos/acme/widgets/actions/workflows?page=2",
+    ),
+  ])
+  assert_true(@json.parse(result.text()) == [{ "id": 6 }])
+}
+
+///|
+async test "job retries and forced cancellation target different Actions resources" {
+  let job = invoke(["run", "rerun", "--job", "50955985801", "--debug"], replies=[
+    ok({}),
+  ])
+  assert_true(
+    job.requests[0].request.url.has_suffix("/actions/jobs/50955985801/rerun"),
+  )
+  assert_true(job.body(0) == { "enable_debug_logging": true })
+  let cancel = invoke(["run", "cancel", "12", "--force"], replies=[ok({})])
+  assert_true(
+    cancel.requests[0].request.url.has_suffix("/actions/runs/12/force-cancel"),
+  )
+}
+
+///|
+async test "deleting all caches requires an explicit target and observes the empty policy" {
+  for
+    args in [
+      ["cache", "delete", "1", "--all"],
+      ["cache", "delete", "--succeed-on-no-caches"],
+      ["cache", "delete"],
+    ] {
+    assert_eq(invoke(args).code, 1)
+  }
+  let empty = ok({ "actions_caches": [] })
+  assert_eq(invoke(["cache", "delete", "-a"], replies=[empty]).code, 1)
+  assert_eq(
+    invoke(["cache", "delete", "-a", "--succeed-on-no-caches"], replies=[empty]).code,
+    0,
+  )
+  let r = invoke(["cache", "delete", "--all"], replies=[
+    ok({ "actions_caches": [{ "id": 77 }] }),
+    ok({}),
+  ])
+  assert_true(r.requests[1].request.url.has_suffix("/actions/caches/77"))
+}

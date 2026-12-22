@@ -5,6 +5,7 @@ import {
   "gaato/mttp",
   "moonbitlang/core/async/stdio",
   "moonbitlang/core/env",
+  "moonbitlang/core/async/fs",
   "moonbitlang/core/encoding/utf8",
 }
 

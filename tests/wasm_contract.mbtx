@@ -54,6 +54,22 @@ async fn main {
   assert_true(cli(["help", "pr", "view"], 0, Empty).contains("--json"))
   ignore(cli(["pr", "view", "--no-such-option"], 1, Empty))
   ignore(cli(["repo", "view"], 4, Empty))
+  for args in [["pr", "ls"], ["rs", "ls"], ["browse", "--actions", "-n"]] {
+    ignore(cli(args, 4, Empty))
+  }
+  for
+    args in [
+      ["nonexistent", "--help"],
+      ["auth", "status", "-h", "github.com"],
+      ["--anonymous", "repo", "view", "cli/cli"],
+    ] {
+    ignore(cli(args, 1, Empty))
+  }
+  assert_false(cli(["api", "--help"], 0, Empty).contains("--repo"))
+  assert_true(cli(["co", "--help"], 0, Empty).contains("--detach"))
+  ignore(cli(["config", "set", "editor", "vim"], 0, Empty))
+  assert_eq(cli(["config", "get", "editor"], 0, Empty), "vim\n")
+  env["GH_TOKEN"] = "test"
   assert_eq(
     cli(["browse", "-n", "--actions"], 0, Empty),
     "https://github.com/acme/widgets/actions\n",

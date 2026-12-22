@@ -1,6 +1,10 @@
 ///|
 pub(all) struct Host {
   env : (String) -> String?
+  shell : async (String, Array[String]) -> Int32
+  clipboard : async (String) -> Unit
+  edit : async (String, String) -> String
+  exists : async (String) -> Bool
   read : async (String) -> Bytes
   write : async (String, Bytes, Bool) -> Unit
   directory : async (String) -> Unit

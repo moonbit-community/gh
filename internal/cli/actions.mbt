@@ -6,8 +6,7 @@ fn cache_command(cmd : String) -> @arg.Command {
     about="Manage Actions caches",
     arg_required_else_help=true,
     subcommands=[
-      @arg.Command(
-        "list",
+      ..list_commands(
         about="List caches",
         options=[
           ..output_options,
@@ -22,7 +21,11 @@ fn cache_command(cmd : String) -> @arg.Command {
         "delete",
         about="Delete a cache by ID or key",
         options=[reference],
-        positionals=id_arg,
+        positionals=[@arg.PositionArg("id")],
+        flags=[
+          @arg.FlagArg("all", short='a', conflicts_with=["id", "ref"]),
+          @arg.FlagArg("succeed-on-no-caches", requires=["all"]),
+        ],
       ),
     ],
   )
@@ -35,8 +38,7 @@ fn run_command(cmd : String) -> @arg.Command {
     about="Inspect and manage workflow runs",
     arg_required_else_help=true,
     subcommands=[
-      @arg.Command(
-        "list",
+      ..list_commands(
         about="List recent runs",
         options=[
           ..output_options,
@@ -49,12 +51,17 @@ fn run_command(cmd : String) -> @arg.Command {
           @arg.OptionArg("status", short='s'),
           @arg.OptionArg("user", short='u'),
         ],
+        flags=[@arg.FlagArg("all", short='a')],
       ),
       @arg.Command(
         "view",
         about="View a workflow run",
-        positionals=id_arg,
-        options=[..output_options, @arg.OptionArg("attempt", short='a')],
+        positionals=[@arg.PositionArg("id")],
+        options=[
+          @arg.OptionArg("job", short='j'),
+          ..output_options,
+          @arg.OptionArg("attempt", short='a'),
+        ],
         flags=[
           web_flag,
           @arg.FlagArg("exit-status"),
@@ -77,14 +84,24 @@ fn run_command(cmd : String) -> @arg.Command {
         "watch",
         about="Watch a run until completion",
         positionals=id_arg,
-        flags=[@arg.FlagArg("exit-status")],
+        flags=[@arg.FlagArg("compact"), @arg.FlagArg("exit-status")],
         options=[@arg.OptionArg("interval", short='i')],
       ),
-      @arg.Command("rerun", about="Re-run a workflow", positionals=id_arg, flags=[
-        @arg.FlagArg("failed"),
-        @arg.FlagArg("debug"),
-      ]),
-      @arg.Command("cancel", about="Cancel a workflow run", positionals=id_arg),
+      @arg.Command(
+        "rerun",
+        about="Re-run a workflow",
+        positionals=[@arg.PositionArg("id")],
+        flags=[@arg.FlagArg("failed"), @arg.FlagArg("debug")],
+        options=[
+          @arg.OptionArg("job", short='j', conflicts_with=["failed", "id"]),
+        ],
+      ),
+      @arg.Command(
+        "cancel",
+        about="Cancel a workflow run",
+        positionals=id_arg,
+        flags=[@arg.FlagArg("force")],
+      ),
       @arg.Command("delete", about="Delete a workflow run", positionals=id_arg),
     ],
   )
@@ -98,8 +115,7 @@ fn workflow_command(cmd : String) -> @arg.Command {
     about="Manage GitHub Actions workflows",
     arg_required_else_help=true,
     subcommands=[
-      @arg.Command(
-        "list",
+      ..list_commands(
         about="List workflows",
         options=[..output_options, limit_option],
         flags=[@arg.FlagArg("all", short='a')],

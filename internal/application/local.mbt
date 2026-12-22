@@ -41,7 +41,7 @@ async fn Application::remote_url(
   self : Application,
   repo : @github.Repository,
 ) -> String {
-  if self.config.git_protocol(Some(repo.host)) == "ssh" {
+  if self.config.settings(Some(repo.host))["git_protocol"] == "ssh" {
     "git@\{repo.host}:\{repo.slug()}.git"
   } else {
     "https://\{repo.host}/\{repo.slug()}.git"
@@ -53,12 +53,30 @@ async fn Application::clone(
   self : Application,
   repo : @github.Repository,
   args : @cli.Arguments,
+  info : Json,
 ) -> Unit {
   let command = ["clone", "--", self.remote_url(repo)]
   if args.value("directory") is Some(dir) {
     command.push(dir)
   }
   ignore((self.io.git)(command))
+  if info is { "parent": { "full_name": String(slug), .. }, .. } &&
+    !args.flag("no-upstream") {
+    let upstream = @github.Repository::parse(slug, default_host=repo.host)
+    let name = args.value("upstream-remote-name").unwrap_or("upstream")
+    ignore(
+      (self.io.git)([
+        "-C",
+        args.value("directory").unwrap_or(repo.name),
+        "remote",
+        "add",
+        "-f",
+        "--",
+        name,
+        self.remote_url(upstream),
+      ]),
+    )
+  }
 }
 
 ///|
@@ -87,15 +105,42 @@ async fn Context::checkout(self : Context, number : Int32) -> Unit {
   }
   let reference = "refs/pull/\{number}/head"
   ignore((self.app.io.git)(["fetch", "--no-tags", "--", remote, reference]))
-  if detach {
+  if self.args.value("worktree") is Some(path) {
+    let flags = if detach {
+      ["--detach"]
+    } else {
+      [if self.args.flag("force") { "-B" } else { "-b" }, branch]
+    }
+    ignore(
+      (self.app.io.git)(["worktree", "add", ..flags, "--", path, "FETCH_HEAD"]),
+    )
+  } else if detach {
     ignore((self.app.io.git)(["switch", "--detach", "FETCH_HEAD"]))
   } else {
     let existing = (self.app.io.git)(["branch", "--list", branch])
-    if existing.is_empty() {
+    if self.args.flag("force") {
+      ignore(
+        (self.app.io.git)([
+          "switch", "--discard-changes", "-C", branch, "FETCH_HEAD",
+        ]),
+      )
+    } else if existing.is_empty() {
       ignore((self.app.io.git)(["switch", "-c", branch, "FETCH_HEAD"]))
     } else {
       ignore((self.app.io.git)(["switch", branch]))
       ignore((self.app.io.git)(["merge", "--ff-only", "FETCH_HEAD"]))
     }
+  }
+  if self.args.flag("recurse-submodules") {
+    let where_ = if self.args.value("worktree") is Some(path) {
+      ["-C", path]
+    } else {
+      []
+    }
+    ignore(
+      (self.app.io.git)(
+        [..where_, "submodule", "update", "--init", "--recursive"],
+      ),
+    )
   }
 }
