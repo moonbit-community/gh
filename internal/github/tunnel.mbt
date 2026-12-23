@@ -1,4 +1,32 @@
 ///|
+/// Codespaces selection uses fixed, credential-free query parameters. Only
+/// include the request URL for these calls, never arbitrary API requests.
+pub fn Client::codespace_error(
+  self : Client,
+  path : String,
+  reply : Reply,
+) -> String raise {
+  let url = self.resolve(path)
+  let detail = self.error_detail(reply)
+  let message = "HTTP \{reply.status}: \{detail} (\{self.redact(url)})"
+  let granted = reply.headers.get("X-OAuth-Scopes").unwrap_or("")
+  let accepted = reply.headers.get("X-Accepted-OAuth-Scopes").unwrap_or("")
+  fn has_scope(scopes : String) -> Bool {
+    scopes.split(",").any(s => s.trim() == "codespace")
+  }
+  if reply.status >= 400 &&
+    reply.status < 500 &&
+    reply.status != 422 &&
+    !granted.is_empty() &&
+    has_scope(accepted) &&
+    !has_scope(granted) {
+    return message +
+      "\nThis API operation needs the \"codespace\" scope. To request it, run:  gh auth refresh -h \{self.host} -s codespace"
+  }
+  message
+}
+
+///|
 pub struct Endpoint {
   url : String
   token : String

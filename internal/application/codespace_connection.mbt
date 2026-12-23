@@ -1,10 +1,16 @@
 ///|
 async fn Context::connection_info(self : Context, name : String) -> Json {
-  self.client.request(
-    @http.Request::get("user/codespaces/" + name)
+  let request = @http.Request::get("user/codespaces/" + name)
     .query("internal", "true")
-    .query("refresh", "true"),
-  )
+    .query("refresh", "true")
+  let reply = self.client.send(request)
+  if reply.failed() {
+    raise Diagnostic(
+      "getting full codespace details: " +
+      self.client.codespace_error(request.url, reply),
+    )
+  }
+  reply.json()
 }
 
 ///|

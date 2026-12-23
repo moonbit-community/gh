@@ -424,6 +424,48 @@ async test "relay failure is reported without exposing tokens or starting a loca
 }
 
 ///|
+async test "codespace selection reports the failed URL and only suggests a missing OAuth scope" {
+  let headers = @http.Headers::of([
+    ("X-OAuth-Scopes", "repo, read:org"),
+    ("X-Accepted-OAuth-Scopes", "codespace"),
+  ])
+  let hint = "\nThis API operation needs the \"codespace\" scope. To request it, run:  gh auth refresh -h github.com -s codespace\n"
+  let detail = invoke(argv("cs logs -c demo"), replies=[
+    @testing.Canned::bytes(404, headers~, body=b"{\"message\":\"Not Found\"}"),
+  ])
+  assert_eq(detail.code, 1)
+  assert_eq(detail.text(), "")
+  assert_eq(
+    detail.stderr,
+    "getting full codespace details: HTTP 404: Not Found (https://api.github.com/user/codespaces/demo?internal=true&refresh=true)" +
+    hint,
+  )
+  for (line, limit) in [("cs ssh", 100), ("cs list", 30)] {
+    let result = invoke(argv(line), replies=[
+      @testing.Canned::bytes(403, headers~, body=b"{\"message\":\"Forbidden\"}"),
+    ])
+    assert_eq(result.code, 1)
+    assert_eq(
+      result.stderr,
+      "error getting codespaces: HTTP 403: Forbidden (https://api.github.com/user/codespaces?per_page=\{limit})" +
+      hint,
+    )
+  }
+  for granted in ["", "repo, codespace"] {
+    let result = invoke(argv("cs rebuild -c demo"), replies=[
+      @testing.Canned::bytes(
+        403,
+        headers=headers.set("X-OAuth-Scopes", granted),
+        body=b"{\"message\":\"denied fixture-token\"}",
+      ),
+    ])
+    assert_eq(result.code, 1)
+    assert_true(result.stderr.contains("denied [redacted]"))
+    assert_false(result.stderr.contains("auth refresh"))
+  }
+}
+
+///|
 async test "the original and candidate reject disabled spaces before opening a tunnel" {
   let disabled : Json = {
     "name": "demo",

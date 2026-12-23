@@ -7,6 +7,39 @@ priv enum ConnectionAction {
 }
 
 ///|
+async fn Context::list_spaces(
+  self : Context,
+  path : String,
+  limit : Int32,
+  owner : String?,
+  repo : String?,
+  name? : String,
+) -> Array[Json] {
+  @ops.collect(
+    self.client,
+    @http.Request::get(path),
+    limit,
+    envelope="codespaces",
+    on_error=(url, reply) => {
+      raise Diagnostic(
+        "error getting codespaces: " + self.client.codespace_error(url, reply),
+      )
+    },
+    keep=row => {
+      if name is Some(id) && id != @ops.text(row, "name") {
+        return false
+      }
+      let slug = @ops.text(@ops.field(row, "repository"), "full_name").to_lower()
+      match (owner, repo) {
+        (Some(user), _) => slug.has_prefix(user.to_lower() + "/")
+        (_, Some(filter)) => slug == filter.to_lower()
+        _ => true
+      }
+    },
+  )
+}
+
+///|
 async fn Context::connect_spaces(
   self : Context,
   name : String?,
@@ -26,20 +59,7 @@ async fn Context::connect_spaces(
   if name is Some(id) {
     return self.space_connection(id, action)
   }
-  let rows = @ops.collect(
-    self.client,
-    @http.Request::get("user/codespaces"),
-    @int.MAX_VALUE,
-    envelope="codespaces",
-    keep=row => {
-      let slug = @ops.text(@ops.field(row, "repository"), "full_name").to_lower()
-      match (owner, repo) {
-        (Some(user), _) => slug.has_prefix(user.to_lower() + "/")
-        (_, Some(filter)) => slug == filter.to_lower()
-        _ => true
-      }
-    },
-  )
+  let rows = self.list_spaces("user/codespaces", @int.MAX_VALUE, owner, repo)
   if args.flag("config") {
     let mut failed = false
     for row in rows {

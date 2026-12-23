@@ -28,6 +28,7 @@ pub fn Client::Client(String, &@mttp_core.Backend, token? : String) -> Self rais
 pub async fn Client::attach(Self, String, String, String, Bytes) -> String
 pub async fn Client::cached_get(Self, @mttp_core.Request, Cache, UInt64) -> Reply
 pub fn Client::check(Self, Reply, graphql? : Bool) -> Unit raise
+pub fn Client::codespace_error(Self, String, Reply) -> String raise
 pub async fn Client::copilot(Self) -> Self
 pub async fn Client::device_login(Self, String, Array[String], async (String, String) -> Unit) -> String
 pub async fn Client::download(Self, String, binary? : Bool) -> Bytes
@@ -52,6 +53,7 @@ pub struct Reply {
   headers : @mttp_core.Headers
   bytes : Bytes
 }
+pub fn Reply::failed(Self) -> Bool
 pub fn Reply::json(Self) -> @json.Json raise
 pub fn Reply::next(Self) -> String?
 

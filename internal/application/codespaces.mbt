@@ -194,9 +194,8 @@ async fn Context::codespaces(self : Context, action : String) -> Unit {
     } else {
       base
     }
-    @ops.collect(
-      self.client,
-      @http.Request::get(path),
+    self.list_spaces(
+      path,
       if action == "list" {
         args.limit()
       } else if many || scoped_delete {
@@ -204,20 +203,9 @@ async fn Context::codespaces(self : Context, action : String) -> Unit {
       } else {
         2
       },
-      envelope="codespaces",
-      keep=fn(row) {
-        let repository = @ops.text(@ops.field(row, "repository"), "full_name")
-        (name is None || name == Some(@ops.text(row, "name"))) &&
-        (
-          owner is None ||
-          owner.map(s => repository.to_lower().has_prefix(s.to_lower() + "/")) ==
-          Some(true)
-        ) &&
-        (
-          filter is None ||
-          filter.map(s => s.to_lower()) == Some(repository.to_lower())
-        )
-      },
+      owner,
+      filter,
+      name?,
     )
   } else {
     []

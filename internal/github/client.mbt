@@ -58,6 +58,11 @@ pub struct Reply {
 }
 
 ///|
+pub fn Reply::failed(self : Reply) -> Bool {
+  self.status < 200 || self.status >= 300
+}
+
+///|
 pub fn Reply::next(self : Reply) -> String? {
   @client.parse_link_next(self.headers)
 }
@@ -79,23 +84,26 @@ pub fn Client::redact(self : Client, message : String) -> String {
 }
 
 ///|
+fn Client::error_detail(self : Client, reply : Reply) -> String {
+  match (reply.json() catch { _ => Json::null() }) {
+    { "message": String(msg), .. } => self.redact(msg)
+    _ => @http.reason_phrase(reply.status)
+  }
+}
+
+///|
 pub fn Client::check(
   self : Client,
   reply : Reply,
   graphql~ : Bool = false,
 ) -> Unit raise {
-  let failed = reply.status < 200 || reply.status >= 300
-  if !failed && !graphql {
+  if reply.failed() {
+    raise Failure("\{self.error_detail(reply)} (HTTP \{reply.status})")
+  }
+  if !graphql {
     return
   }
   let body = reply.json() catch { _ => Json::null() }
-  if failed {
-    let detail = match body {
-      { "message": String(msg), .. } => self.redact(msg)
-      _ => @http.reason_phrase(reply.status)
-    }
-    raise Failure("\{detail} (HTTP \{reply.status})")
-  }
   if body is { "errors": [first, ..], .. } {
     match first {
       { "message": String(msg), .. } =>
