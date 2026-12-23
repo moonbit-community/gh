@@ -13,10 +13,7 @@ async fn Application::preview(
   }
   for name in prompts {
     let (title, question) = match name {
-      "select" =>
-        (
-          "Single Select", "Favorite cuisine? [Italian, Greek, Indian, Japanese, American]",
-        )
+      "select" => ("Single Select", "Favorite cuisine?")
       "multi-select" => ("Multi Select", "Favorite cuisines? (comma separated)")
       "multi-select-with-search" =>
         ("Multi Select With Search", "Select an option (comma separated)")
@@ -34,7 +31,43 @@ async fn Application::preview(
         )
     }
     self.io.print("Demonstrating " + title + "\n")
-    (self.io.stderr)("? " + question + " ")
+    if name == "select" {
+      let choices = ["Italian", "Greek", "Indian", "Japanese", "American"]
+      let answer = if self.can_prompt() {
+        choices[self.choose(question, choices)]
+      } else {
+        let screen = StringBuilder()
+        screen.write_string(
+          "\u001b7\u001b[?25l\u001b8\u001b[0G\u001b[2K? " +
+          question +
+          "  [Use arrows to move, type to filter]\n",
+        )
+        for i, label in choices {
+          screen.write_string((if i == 0 { "> " } else { "  " }) + label + "\n")
+        }
+        screen.write_string("\u001b7")
+        for _ in choices {
+          screen.write_string("\u001b[1A\u001b[0G")
+        }
+        self.io.print(screen.to_string())
+        defer @async.protect_from_cancel(() => {
+          self.io.print("\u001b8\u001b[?25h")
+        })
+        guard (self.io.read_line)() is Some(line) else {
+          raise Diagnostic("could not prompt: EOF")
+        }
+        if line.is_empty() {
+          choices[0]
+        } else {
+          line
+        }
+      }
+      self.io.print("Favorite cuisine: " + answer + "\n")
+      continue
+    }
+    if (self.io.terminal)(0) {
+      (self.io.stderr)("? " + question + " ")
+    }
     if name is ("markdown-editor" | "password" | "auth-token") {
       let editor = (self.io.env)("GH_EDITOR").unwrap_or(
         self.config.settings(None)["editor"],
@@ -61,8 +94,6 @@ async fn Application::preview(
       raise Diagnostic("could not prompt: EOF")
     }
     let result = match name {
-      "select" =>
-        "Favorite cuisine: " + (if line.is_empty() { "Italian" } else { line })
       "multi-select" =>
         line
         .split(",")

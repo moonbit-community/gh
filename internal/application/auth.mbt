@@ -49,7 +49,6 @@ async fn Application::auth(
   }
   if action is ("login" | "refresh") {
     let interactive = !args.flag("with-token") && self.can_prompt()
-    args.validate_auth(interactive~)
     let host = if args.value("hostname") is Some(_) {
       host
     } else if action == "refresh" {

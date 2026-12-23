@@ -6,11 +6,11 @@ pub fn alias_name(ArrayView[String]) -> String?
 
 pub fn check_copy(Array[String]) -> Unit raise
 
+pub fn complete(ArrayView[String], Map[String, String], descriptions~ : Bool) -> (String, String)
+
 pub fn parse(ArrayView[String], aliases~ : Map[String, String], full_help? : Bool) -> Outcome raise
 
 pub fn positive(String, String) -> Int32 raise
-
-pub fn qualifiers(String) -> Array[String]
 
 // Errors
 pub suberror UsageError {
@@ -30,8 +30,7 @@ pub fn Arguments::flag(Self, String) -> Bool
 pub fn Arguments::flag_value(Self, String) -> Bool?
 pub fn Arguments::limit(Self) -> Int32 raise
 pub fn Arguments::required(Self, String) -> String raise
-pub fn Arguments::validate_auth(Self, interactive~ : Bool) -> Unit raise
-pub fn Arguments::validate_fields(Self) -> Unit raise
+pub fn Arguments::validate_action(Self, interactive~ : Bool) -> Unit raise
 pub fn Arguments::value(Self, String) -> String?
 pub fn Arguments::values(Self, String) -> Array[String]
 
@@ -72,6 +71,7 @@ pub(all) enum Command {
 pub(all) enum Outcome {
   Display(String)
   Invalid(String)
+  Notice(String)
   Execute(Arguments)
 }
 

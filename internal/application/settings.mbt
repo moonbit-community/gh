@@ -41,7 +41,7 @@ async fn Application::settings(
   }
   if action == "import" {
     return self.config.import_aliases(
-      @utf8.decode((self.io.read)(args.required("file"))),
+      @utf8.decode((self.io.read)(args.value("file").unwrap_or("-"))),
       clobber=args.flag("clobber"),
     )
   }

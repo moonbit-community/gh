@@ -397,7 +397,11 @@ async test "skill preview, installation and update use the same immutable archiv
   assert_true(denied.stderr.contains("local changes"))
   assert_eq(files[key], b"edited")
   files[key] = b"first"
-  let update = invoke(args, files~, replies=newer)
+  let unconfirmed = invoke(args, files~, replies=newer)
+  assert_eq(unconfirmed.code, 1)
+  assert_true(unconfirmed.stderr.contains("--all"))
+  assert_eq(files[key], b"first")
+  let update = invoke([..args, "--all"], files~, replies=newer)
   assert_eq(update.code, 0, msg=update.stderr)
   assert_eq(files[key], b"second")
 }
