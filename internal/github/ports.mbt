@@ -1,11 +1,7 @@
 ///|
 /// Only accept the hosted Dev Tunnels origin, and use the scoped port
 /// management token exclusively. No GitHub credentials or redirects.
-pub async fn Client::tunnel_ports(
-  self : Client,
-  space : Json,
-  change? : (Int32, String),
-) -> Json {
+fn Client::management(self : Client, space : Json) -> (String, String) raise {
   guard self.host == "github.com" &&
     space
     is {
@@ -29,7 +25,17 @@ pub async fn Client::tunnel_ports(
     token.iter().all(c => c.is_ascii_graphic()) else {
     raise Failure("invalid Dev Tunnels connection information")
   }
-  let url = "https://\{cluster}.rel.tunnels.api.visualstudio.com/tunnels/\{id}/ports"
+  ("https://\{cluster}.rel.tunnels.api.visualstudio.com/tunnels/\{id}", token)
+}
+
+///|
+pub async fn Client::tunnel_ports(
+  self : Client,
+  space : Json,
+  change? : (Int32, String),
+) -> Json {
+  let (base, token) = self.management(space)
+  let url = base + "/ports"
   let req = match change {
     None => @http.Request::get(url)
     Some((port, visibility)) => {
@@ -70,18 +76,30 @@ pub async fn Client::tunnel_ports(
       .body_json({ "accessControl": { "entries": [entry] } })
     }
   }
-  let res = self.exchange(
-    req
-    .query("api-version", "2023-09-27-preview")
-    .header("Authorization", "Tunnel " + token),
-    authenticated=false,
-  )
-  guard res.status >= 200 && res.status < 300 else {
-    raise Failure("Dev Tunnels returned HTTP \{res.status}")
-  }
+  let res = self.manage(req, token)
   if res.bytes.is_empty() {
     Json::null()
   } else {
     res.json()
   }
+}
+
+///|
+async fn Client::manage(
+  self : Client,
+  req : @http.Request,
+  token : String,
+  allow? : Int32,
+) -> Reply {
+  let res = self.exchange(
+    req
+    .query("api-version", "2023-09-27-preview")
+    .header("Accept", "application/json")
+    .header("Authorization", "Tunnel " + token),
+    authenticated=false,
+  )
+  guard (res.status >= 200 && res.status < 300) || Some(res.status) == allow else {
+    raise Failure("Dev Tunnels returned HTTP \{res.status}")
+  }
+  res
 }

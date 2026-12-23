@@ -1,0 +1,35 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "cli/gh/internal/github/codespaces"
+
+import {
+  "cli/gh/internal/github",
+  "cli/gh/internal/github/relay",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn automatic_key() -> (Bytes, Bytes) raise
+
+// Errors
+
+// Types and methods
+pub struct Rpc {
+  // private fields
+}
+pub async fn Rpc::heartbeat(Self) -> Unit
+pub async fn Rpc::jupyter(Self) -> (Int32, (Int32) -> String)
+pub async fn Rpc::rebuild(Self, Bool) -> Unit
+pub async fn Rpc::ssh(Self, String) -> (Int32, String)
+
+pub(all) struct Session {
+  client : @github.Client
+  space : @json.Json
+  tunnel : @relay.Tunnel
+}
+pub async fn Session::listen(Self, Int32, bind_port? : Int32, all? : Bool, internal~ : Bool, async (Int32) -> Unit) -> Unit
+pub async fn Session::proxy(Self, Int32, async () -> Bytes?, async (Bytes) -> Unit) -> Unit
+pub async fn Session::rpc(Self) -> Rpc
+
+// Type aliases
+
+// Traits

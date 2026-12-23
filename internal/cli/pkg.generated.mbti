@@ -4,6 +4,8 @@ package "cli/gh/internal/cli"
 // Values
 pub fn alias_name(ArrayView[String]) -> String?
 
+pub fn check_copy(Array[String]) -> Unit raise
+
 pub fn parse(ArrayView[String], aliases~ : Map[String, String], full_help? : Bool) -> Outcome raise
 
 pub fn positive(String, String) -> Int32 raise

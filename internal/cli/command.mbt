@@ -1,5 +1,5 @@
 ///|
-const VERSION = "gh version 0.1.4 (MoonBit)"
+const VERSION = "gh version 0.1.5 (MoonBit)"
 
 ///|
 pub(all) enum Command {

@@ -1,0 +1,30 @@
+import {
+  "cli/gh/internal/github",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/cond_var",
+  "moonbitlang/core/async/websocket" @ws,
+  "moonbitlang/core/async/http",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/deque",
+  "moonbitstack/mooncrypt/cipher/aes",
+  "moonbitstack/mooncrypt/cipher/mode",
+  "moonbitstack/mooncrypt/mac/hmac",
+  "moonbitstack/mooncrypt/sign/ecdsa",
+  "moonbitstack/mooncrypt/kex/ecdh",
+  "moonbitstack/mooncrypt/hash/sha2",
+  "moonbitstack/moonseed",
+}
+
+supported_targets = "wasm"
+
+import {
+  "moonbitlang/core/async/socket",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitstack/moonrpc/server" @grpc,
+  "moonbitstack/moonrpc/proto",
+  "moonbitstack/moonhttp/http2",
+} for "wbtest"

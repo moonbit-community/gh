@@ -278,11 +278,13 @@ fn usage_text(
   message : String,
   path : String,
   spec : Array[OptionSpec],
+  flags~ : Bool = true,
 ) -> String {
   message +
   "\n\nUsage:  gh " +
   path +
-  " [flags]\n\nFlags:\n" +
+  (if flags { " [flags]" } else { "" }) +
+  "\n\nFlags:\n" +
   option_help(spec) +
   "\n  \n"
 }

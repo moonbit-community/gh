@@ -1,5 +1,6 @@
 ///|
 pub(all) struct Application {
+  connect : async (@github.Endpoint, async (@relay.Tunnel) -> Unit) -> Unit
   io : @host.Host
   backend : &@http.Backend
   config : @config.Store

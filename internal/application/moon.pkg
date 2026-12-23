@@ -1,4 +1,6 @@
 import {
+  "cli/gh/internal/github/codespaces" @cs,
+  "cli/gh/internal/github/relay",
   "cli/gh/internal/cli",
   "cli/gh/internal/config",
   "cli/gh/internal/format",

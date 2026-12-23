@@ -1,5 +1,77 @@
 ///|
+fn remote_options(copy~ : Bool) -> Array[OptionSpec] {
+  let options = [
+    option("codespace", "Name of the codespace", short='c', value="string"),
+  ]
+  if copy {
+    options.append([
+      option("expand", "Expand remote file names on remote shell", short='e'),
+      option(
+        "profile",
+        "Name of the SSH profile to use",
+        short='p',
+        value="string",
+      ),
+      option("recursive", "Recursively copy directories", short='r'),
+    ])
+  } else {
+    options.append([
+      option("config", "Write OpenSSH configuration to stdout"),
+      option("debug", "Log debug data to a file", short='d'),
+      option("debug-file", "Path of the file log to", value="string"),
+      option("profile", "Name of the SSH profile to use", value="string"),
+    ])
+  }
+  options.push(
+    option(
+      "repo",
+      "Filter codespace selection by repository name (user/repo)",
+      short='R',
+      value="string",
+    ),
+  )
+  options.push(
+    option(
+      "repo-owner",
+      "Filter codespace selection by repository owner (username or org)",
+      value="string",
+    ),
+  )
+  if !copy {
+    options.push(
+      option(
+        "server-port",
+        "SSH server port number (0 => pick unused)",
+        value="int",
+      ),
+    )
+  }
+  options
+}
+
+///|
+pub fn check_copy(paths : Array[String]) -> Unit raise {
+  if !paths.any(s => s.has_prefix("remote:")) {
+    raise UsageError(
+      usage_text(
+        "at least one argument must have a 'remote:' prefix",
+        "codespace cp [-e] [-r] [-- [<scp flags>...]] <sources>... <dest>",
+        remote_options(copy=true),
+        flags=false,
+      ),
+    )
+  }
+}
+
+///|
 fn codespace_command(name : String) -> @arg.Command {
+  // --repo is inherited from the root parser for Codespaces.
+  let (cp_flags, cp_options) = arguments(
+    remote_options(copy=true).filter(o => o.name != "repo"),
+  )
+  let (ssh_flags, ssh_options) = arguments(
+    remote_options(copy=false).filter(o => o.name != "repo"),
+  )
   let select = [
     @arg.OptionArg("codespace", short='c', about="Codespace name"),
     @arg.OptionArg("repo-owner"),
@@ -74,42 +146,25 @@ fn codespace_command(name : String) -> @arg.Command {
       ),
       @arg.Command(
         "cp",
-        about="Copy files using SCP (relay unavailable on Wasm)",
-        options=[..select, @arg.OptionArg("profile", short='p')],
-        flags=[
-          @arg.FlagArg("expand", short='e'),
-          @arg.FlagArg("recursive", short='r'),
-        ],
-        positionals=[
-          @arg.PositionArg("args", num_args=@arg.ValueRange(lower=2)),
-        ],
-      ),
-      @arg.Command(
-        "ssh",
-        about="Connect via SSH (relay unavailable on Wasm)",
-        options=[
-          ..select,
-          @arg.OptionArg("profile"),
-          @arg.OptionArg("debug-file"),
-          @arg.OptionArg("server-port"),
-        ],
-        flags=[@arg.FlagArg("debug", short='d'), @arg.FlagArg("config")],
+        about="Copy files using SCP",
+        options=cp_options,
+        flags=cp_flags,
         positionals=extra_args,
       ),
       @arg.Command(
-        "jupyter",
-        about="Open a Jupyter notebook (relay unavailable on Wasm)",
-        options=select,
+        "ssh",
+        about="Connect via SSH",
+        options=ssh_options,
+        flags=[..ssh_flags, @arg.FlagArg("stdio", hidden=true)],
+        positionals=extra_args,
       ),
-      @arg.Command(
-        "logs",
-        about="Read creation logs (relay unavailable on Wasm)",
-        options=select,
-        flags=[@arg.FlagArg("follow", short='f')],
-      ),
+      @arg.Command("jupyter", about="Open a Jupyter notebook", options=select),
+      @arg.Command("logs", about="Read creation logs", options=select, flags=[
+        @arg.FlagArg("follow", short='f'),
+      ]),
       @arg.Command(
         "rebuild",
-        about="Rebuild the dev container (relay unavailable on Wasm)",
+        about="Rebuild the dev container",
         options=select,
         flags=[@arg.FlagArg("full")],
       ),
@@ -120,9 +175,11 @@ fn codespace_command(name : String) -> @arg.Command {
         subcommands=[
           @arg.Command(
             "forward",
-            about="Forward remote:local port pairs (relay unavailable on Wasm)",
+            about="Forward remote:local port pairs",
             options=select,
-            positionals=ports,
+            positionals=[
+              @arg.PositionArg("ports", num_args=@arg.ValueRange(lower=0)),
+            ],
             flags=[@arg.FlagArg("all-interfaces")],
           ),
           @arg.Command(

@@ -1,4 +1,5 @@
 import {
+  "cli/gh/internal/github/relay",
   "cli/gh/internal/application",
   "cli/gh/internal/host/process" @host_process,
   "cli/gh/internal/host/wasm" @host_wasm,

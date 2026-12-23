@@ -183,6 +183,10 @@ async fn Context::codespaces(self : Context, action : String) -> Unit {
     (owner is None || repo is None) else {
     raise Failure("select by codespace, repository or owner")
   }
+  if action is ("ssh" | "cp" | "logs" | "jupyter" | "rebuild") ||
+    (action == "ports" && args.nested == "forward") {
+    return self.connect_spaces(name, owner, filter)
+  }
   let scoped_delete = action == "delete" && org is Some(_)
   let rows = if name is None || scoped_delete {
     let path = if filter is Some(slug) {
@@ -286,8 +290,8 @@ async fn Context::codespaces(self : Context, action : String) -> Unit {
       ignore(self.client.request(@http.Request::post(endpoint + "/stop")))
       return
     }
-    if !(action is ("view" | "delete" | "code")) {
-      return self.space_connection(n)
+    if action == "ports" {
+      return self.manage_ports(n)
     }
     let row = if name is None || scoped_delete {
       rows[i]

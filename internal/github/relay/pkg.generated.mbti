@@ -1,0 +1,32 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "cli/gh/internal/github/relay"
+
+import {
+  "cli/gh/internal/github",
+}
+
+// Values
+pub async fn connect(@github.Endpoint, async (Tunnel) -> Unit) -> Unit
+
+pub fn field(Bytes) -> Bytes
+
+pub fn word(Int32) -> Bytes
+
+// Errors
+
+// Types and methods
+pub(all) struct Stream {
+  read : async () -> Bytes?
+  write : async (Bytes) -> Unit
+  eof : async () -> Unit
+  close : async () -> Unit
+}
+
+pub(all) struct Tunnel {
+  refresh : async (Int32) -> Unit
+  open : async (Int32) -> Stream
+}
+
+// Type aliases
+
+// Traits

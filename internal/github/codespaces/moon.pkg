@@ -1,0 +1,16 @@
+import {
+  "moonbitlang/core/encoding/utf8",
+  "moonbitstack/mooncrypt/sign/ed25519",
+  "moonbitlang/core/env",
+  "moonbitlang/core/encoding/base64",
+  "cli/gh/internal/github",
+  "cli/gh/internal/github/relay",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/socket",
+  "moonbitlang/core/string",
+  "moonbitstack/moonhttp/http2",
+  "moonbitstack/moonrpc/client",
+  "moonbitstack/moonrpc/proto",
+}
+
+supported_targets = "wasm"

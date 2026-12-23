@@ -1,5 +1,10 @@
 ///|
 pub(all) struct Host {
+  terminal : async (Int32) -> Bool
+  remote : async (Remote, Array[String]) -> Int32
+  read_chunk : async () -> Bytes?
+  create_private : async (String, Bytes) -> Unit
+  ssh_config : async (Array[String]) -> String
   env : (String) -> String?
   read_line : async () -> String?
   execute : async (String, Array[String]) -> Int32
@@ -19,6 +24,13 @@ pub(all) struct Host {
   open_url : async (String) -> Unit
   stdout : async (Bytes) -> Unit
   stderr : async (String) -> Unit
+}
+
+///|
+pub(all) enum Remote {
+  Shell
+  Copy
+  TerminalLog
 }
 
 ///|

@@ -6,7 +6,7 @@ fn port_number(s : StringView) -> Int32 raise {
 }
 
 ///|
-async fn Context::space_connection(self : Context, name : String) -> Unit {
+async fn Context::manage_ports(self : Context, name : String) -> Unit {
   let args = self.args
   let changes = []
   for pair in args.values("ports") {
@@ -14,25 +14,12 @@ async fn Context::space_connection(self : Context, name : String) -> Unit {
       raise Failure("expected a port pair")
     }
     let port = port_number(from)
-    if args.nested == "forward" {
-      ignore(port_number(to))
-    } else if !(to is ("private" | "public" | "org")) {
+    if !(to is ("private" | "public" | "org")) {
       raise Failure("expected private, public or org")
     }
     changes.push((port, to.to_owned()))
   }
-  guard args.action == "ports" && args.nested != "forward" else {
-    raise Failure(
-      "codespace " +
-      args.action +
-      " requires a Dev Tunnels relay connection, unavailable in this Wasm build",
-    )
-  }
-  let space = self.client.request(
-    @http.Request::get("user/codespaces/" + name)
-    .query("internal", "true")
-    .query("refresh", "true"),
-  )
+  let space = self.connection_info(name)
   if args.nested == "visibility" {
     for change in changes {
       ignore(self.client.tunnel_ports(space, change~))

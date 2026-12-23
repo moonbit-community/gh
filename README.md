@@ -41,5 +41,22 @@ moonx cli/gh api 'repos/{owner}/{repo}/issues' --jq '.[].title'
 To target another repository once, use `moonx cli/gh pr list -R cli/cli`.
 Add `--help` to any command to see its flags.
 
+## Connect to a Codespace
+
+Use a token with Codespaces access. SSH sessions and creation logs require
+system `ssh`. File transfers also require `scp`. Connecting can start a stopped
+Codespace. Use `-c NAME` to select one in a script.
+
+```sh
+moonx cli/gh cs list
+moonx cli/gh cs ssh -c NAME -- pwd
+moonx cli/gh cs cp -c NAME README.md remote:/tmp/README.md
+moonx cli/gh cs logs -c NAME --follow
+moonx cli/gh cs ports forward -c NAME 8080:8080
+```
+
+`cs jupyter` opens JupyterLab in the browser. `cs rebuild` rebuilds the
+container using cached layers unless you pass `--full`.
+
 [Contributing](https://github.com/moonbit-community/gh/blob/master/CONTRIBUTING.md)
 explains how to build and test the CLI locally.

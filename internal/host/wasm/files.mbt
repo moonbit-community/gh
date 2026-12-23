@@ -149,3 +149,26 @@ pub async fn install(
     @fs.rename(stage, dest, replace=false)
   }
 }
+
+///|
+/// Darwin's /dev/fd path describes the descriptor node. Duplicating it lets
+/// moonrun inspect the underlying handle without reading stdin.
+pub async fn terminal(fd : Int32) -> Bool {
+  try {
+    match @async.platform {
+      MacOS => {
+        let file = @fs.open(
+          "/dev/fd/\{fd}",
+          mode=if fd == 0 { ReadOnly } else { WriteOnly },
+          create_mode=OpenExisting,
+        )
+        defer file.close()
+        file.kind() is Console
+      }
+      Linux => @fs.kind("/proc/self/fd/\{fd}") is (Console | CharDevice)
+      _ => @env.get_env_var("WT_SESSION") is Some(_)
+    }
+  } catch {
+    _ => false
+  }
+}
