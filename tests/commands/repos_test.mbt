@@ -55,6 +55,7 @@ async test "repository creation requires explicit visibility and deletes require
     args in [
       ["repo", "create", "demo"],
       ["repo", "delete", "org/project"],
+      ["repo", "delete", "org/project", "--yes=false"],
       ["repo", "archive"],
       ["repo", "edit", "--visibility", "public"],
     ] {
@@ -63,14 +64,21 @@ async test "repository creation requires explicit visibility and deletes require
     assert_true(r.requests.is_empty())
   }
   let r = invoke(
-    ["repo", "create", "org/project", "--private", "--add-readme"],
+    [
+      "repo", "create", "org/project", "--private=true", "--add-readme", "-h", "https://example.com/",
+    ],
     replies=[ok({ "html_url": "https://github.com/org/project" })],
   )
   assert_eq(r.code, 0)
   assert_true(r.requests[0].request.url.has_suffix("/orgs/org/repos"))
   assert_true(
     r.body(0) ==
-    { "name": "project", "visibility": "private", "auto_init": true },
+    {
+      "name": "project",
+      "visibility": "private",
+      "auto_init": true,
+      "homepage": "https://example.com/",
+    },
   )
 }
 

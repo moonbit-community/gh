@@ -84,7 +84,7 @@ async fn main {
   assert_eq(cli(["config", "get", "git_protocol"], 0, Empty), "ssh\n")
   let path = work + "/aliases.yml"
   @fs.write_text(path, "setting: config get $1\n")
-  ignore(cli(["alias", "import", "-"], 0, FromFile(path)))
+  ignore(cli(["alias", "import"], 0, FromFile(path)))
   assert_eq(cli(["setting", "git_protocol"], 0, Empty), "ssh\n")
   let cache = work + "/cache/moonx-http"
   @fs.mkdir(cache, recursive=true)

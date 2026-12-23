@@ -1,4 +1,55 @@
 ///|
+fn qualifiers(kind : String) -> Array[String] {
+  match kind {
+    "issues" | "prs" =>
+      [
+        "app",
+        "reactions",
+        "team-mentions",
+        "assignee",
+        "author",
+        "closed",
+        "commenter",
+        "comments",
+        "created",
+        "interactions",
+        "involves",
+        "label",
+        "language",
+        "match",
+        "mentions",
+        "milestone",
+        "owner",
+        "project",
+        "state",
+        "updated",
+        "visibility",
+        ..if kind == "prs" {
+          [
+            "checks", "base", "head", "review", "review-requested", "reviewed-by",
+            "merged-at",
+          ]
+        } else {
+          ["search-type"]
+        },
+      ]
+    "repos" =>
+      [
+        "followers", "good-first-issues", "help-wanted-issues", "include-forks",
+        "number-topics", "created", "forks", "language", "license", "match", "owner",
+        "size", "stars", "topic", "updated", "visibility",
+      ]
+    "commits" =>
+      [
+        "visibility", "author", "author-date", "author-email", "author-name", "committer",
+        "committer-date", "committer-email", "committer-name", "hash", "owner", "parent",
+        "tree",
+      ]
+    _ => ["extension", "filename", "language", "match", "owner", "size"]
+  }
+}
+
+///|
 fn search_fields(item : Json, kind : String) -> Json {
   let fields = common_fields(item)
   match kind {
@@ -58,7 +109,7 @@ async fn Context::search(self : Context, kind : String) -> Unit {
   if args.flag_value("merged") is Some(value) {
     terms.push(if value { "is:merged" } else { "is:unmerged" })
   }
-  for key in ["repo", ..@cli.qualifiers(kind)] {
+  for key in ["repo", ..qualifiers(kind)] {
     if key == "search-type" {
       continue
     }

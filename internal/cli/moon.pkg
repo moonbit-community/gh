@@ -1,5 +1,4 @@
 import {
-  "moonbitlang/core/argparse" @arg,
   "moonbitlang/core/string",
   "sjq497/shellwords",
 }

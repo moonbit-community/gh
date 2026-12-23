@@ -2,6 +2,7 @@
 pub(all) enum Outcome {
   Display(String)
   Invalid(String)
+  Notice(String)
   Execute(Arguments)
 }
 
@@ -9,7 +10,8 @@ pub(all) enum Outcome {
 pub fn alias_name(argv : ArrayView[String]) -> String? {
   guard argv is [first, ..] &&
     !first.has_prefix("-") &&
-    !commands.contains(command_names(argv)[0]) &&
+    !commands.contains(first) &&
+    !shortcuts.contains(first) &&
     first != "help" else {
     return None
   }
@@ -42,6 +44,47 @@ fn expand_alias(
 }
 
 ///|
+priv struct Matches {
+  values : Map[String, Array[String]]
+  flags : Map[String, Bool]
+}
+
+///|
+fn parse_path(args : ArrayView[String]) -> (String, Array[String]) {
+  let rest = []
+  let mut path = ""
+  let mut i = 0
+  while i < args.length() {
+    let word = args[i]
+    if word == "-R" || word == "--repo" {
+      rest.push(word)
+      i += 1
+      if i < args.length() {
+        rest.push(args[i])
+        i += 1
+      }
+      continue
+    }
+    if word.has_prefix("-R") || word.has_prefix("--repo=") {
+      rest.push(word)
+      i += 1
+      continue
+    }
+    let key = if path == "" { word } else { path + " " + word }
+    let next = shortcuts.get(key).unwrap_or(key)
+    if !paths.contains(next) &&
+      next != "auth git-credential" &&
+      next != "version" {
+      break
+    }
+    path = next
+    i += 1
+  }
+  rest.append(args[i:].to_owned())
+  (path, rest)
+}
+
+///|
 pub fn parse(
   argv : ArrayView[String],
   aliases~ : Map[String, String],
@@ -50,247 +93,116 @@ pub fn parse(
   if argv is (["help", name] | [name, "--help"]) && topic(name) is Some(text) {
     return Display(text)
   }
-  let expanded = if alias_name(argv) is Some(name) &&
-    aliases.get(name) is Some(expansion) {
-    expand_alias(expansion, argv[1:])[:]
-  } else {
-    argv
-  }
-  let args = command_names(expanded)
-  if args is ([] | ["help"] | ["-h"] | ["--help"]) {
+  if argv is ([] | ["help"] | ["-h"] | ["--help"]) {
     return Display(root_help(aliases))
   }
-  let group = match args {
-    ["help", name, ..] => name
-    [name, ..] => name
-    _ => ""
+  if argv is (["--version"] | ["version"]) {
+    return Display(VERSION + "\n")
   }
-  let path = if args is ["help", .. rest] { rest } else { args }
-  let repository = match path {
-    [
-      "repo",
-      "rename"
-      | "autolink"
-      | "deploy-key"
-      | "read-file"
-      | "read-dir",
-      ..,
-    ]
-    | ["codespace", _, ..]
-    | ["attestation", "download" | "verify", ..]
-    | ["agent-task", "create" | "view", ..]
-    | ["project", "link" | "unlink", ..]
-    | ["search", "prs" | "issues" | "code" | "commits", ..] => true
-    _ =>
-      group.has_prefix("-") ||
-      group
-      is ("browse"
-      | "issue"
-      | "pr"
-      | "cache"
-      | "discussion"
-      | "label"
-      | "ruleset"
-      | "rs"
-      | "release"
-      | "run"
-      | "workflow"
-      | "secret"
-      | "variable")
+  let help = argv[0] == "help"
+  let input = if help { argv[1:] } else { argv }
+  let expanded = if alias_name(input) is Some(name) &&
+    aliases.get(name) is Some(expansion) {
+    expand_alias(expansion, input[1:])[:]
+  } else {
+    input
   }
-  let parser = root(repository~)
-  if !group.is_empty() &&
-    !group.has_prefix("-") &&
-    group != "help" &&
-    !commands.contains(group) {
-    let available = [
-      for key, entry in commands if !(entry.2 is Hidden) => key
-    ]
+  let (path, rest) = parse_path(expanded)
+  let matches : Matches = { values: Map([]), flags: Map([]), }
+  if path == "" {
+    let available = children_of("")
     available.append(aliases.keys().collect())
     available.sort_by(String::lexical_compare)
-    return Invalid(
-      "unknown command \"\{group}\" for \"gh\"\n\nUsage:  gh <command> <subcommand> [flags]\n\nAvailable commands:\n  " +
+    let usage = "Usage:  gh <command> <subcommand> [flags]\n\nAvailable commands:\n  " +
       available.join("\n  ") +
-      "\n\n",
-    )
-  }
-  let (tokens, switches) = boolean_assignments(args)
-  match parser.parse_outcome(argv=tokens) {
-    Help(text) =>
-      Display(command_manual(usage_path(path)).unwrap_or(text + "\n"))
-    Version(text) => Display(text + "\n")
-    Failed(err) => {
-      let command_path = usage_path(path)
-      if args is ["api"] {
-        return Invalid("accepts 1 arg(s), received 0\n")
-      }
-      let reason = err.to_string()
-      if reason.has_prefix("error: a value is required for '--json'") &&
-        json_fields(command_path) is Some(fields) {
-        return Invalid(
-          "Specify one or more comma-separated fields for `--json`:\n  " +
-          fields.join("\n  ") +
-          "\n",
-        )
-      }
-      if reason.contains("requires at least 1 values but only 0 were provided") &&
-        command_path
-        is ("issue view"
-        | "discussion view"
-        | "repo autolink view"
-        | "repo read-file"
-        | "variable get") {
-        return Invalid("accepts 1 arg(s), received 0\n")
-      }
-      if reason =~ (
-          re"^error: unexpected argument '" +
-          (re"-[^']+" as flag) +
-          re"'"
-        ) {
-        let message = if flag.has_prefix("--") {
-          "unknown flag: \{flag}"
-        } else {
-          "unknown shorthand flag: '\{flag[1:2]}' in \{flag}"
-        }
-        let usage = reason.after("\n\nUsage: ").unwrap_or("")
-        return Invalid(
-          flag_error(
-            message,
-            command_path,
-            full_help,
-            fallback="Usage: " + usage.to_owned() + "\n",
-          ),
-        )
-      }
-      Invalid(reason + "\n")
+      "\n"
+    if help {
+      return Notice(
+        "Unknown help topic [`" + expanded.join("` `") + "`]\n" + usage,
+      )
     }
-    Parsed(matches) => {
-      guard matches.subcommand is Some((group, sub)) else {
-        return Display(root_help(aliases))
-      }
-      let (verb, child) = sub.subcommand.unwrap_or(("", sub))
-      let action = if verb == "ls" { "list" } else { verb }
-      let (resource, matches) = child.subcommand.unwrap_or(("", child))
-      for key, value in switches {
-        matches.flags[key] = value
-      }
-      let nested = if resource == "ls" { "list" } else { resource }
-      if matches.values.get("limit") is Some([value]) &&
-        group is ("pr" | "issue") &&
-        action == "list" &&
-        (Some(@string.parse_int(value)) catch { _ => None }) is None {
-        let quoted = Json::string(value).stringify()
-        return Invalid(
-          flag_error(
-            "invalid argument " +
-            quoted +
-            " for \"-L, --limit\" flag: strconv.ParseInt: parsing " +
-            quoted +
-            ": invalid syntax",
-            group + " list",
-            full_help,
-          ),
-        )
-      }
-      let command = match commands[group].0 {
-        Version => return Display(VERSION + "\n")
-        Licenses => return Display(LICENSES + "\n")
-        Completion => return Display(completion(matches.values["shell"][0]))
-        Execute(command) => command
-      }
-      let repository = if command is (Codespace | Attestation) {
-        None
-      } else if ticket_url(matches, command) is Some((slug, number)) {
-        matches.values["number"] = [number]
-        Some(slug)
-      } else if matches.values.get("repository") is Some(names) {
-        names.last()
-      } else {
-        matches.values.get("repo").bind(v => v.last())
-      }
-      let path = [
-        for s in [group, action, nested] if !s.is_empty() => s
-      ].join(" ")
-      Arguments::{
-        command,
-        action,
-        nested,
-        matches,
-        repository,
-        full_help,
+    let root = Manual::new(
+      "<command> <subcommand> [flags]",
+      "",
+      "",
+      flags=root_flags,
+    )
+    let args = root.parse_tokens("", rest, matches, full_help) catch {
+      UsageError(msg) => return Invalid(msg + "\n" + usage + "\n")
+      err => raise err
+    }
+    if matches.flags.get("version") == Some(true) {
+      return Display(VERSION + "\n")
+    }
+    if args is [name, ..] {
+      return Invalid(
+        "unknown command " +
+        Json::string(name).stringify() +
+        " for \"gh\"\n\n" +
+        usage +
+        "\n",
+      )
+    }
+    return Display(root_help(aliases))
+  }
+  let page = if path == "version" {
+    Manual::new("version [flags]", "", "", inherited=[help_option])
+  } else if path == "auth git-credential" {
+    Manual::new(path, "", "", flags=[option("hostname", "", value="string")])
+  } else {
+    manual(path).unwrap()
+  }
+  if help {
+    return Display(page.render())
+  }
+  let positional = page.parse_tokens(path, rest, matches, full_help)
+  if matches.flags.get("help") == Some(true) {
+    return Display(page.render())
+  }
+  if page.groups != "" && path != "codespace ports" {
+    if positional is [name, ..] {
+      let error = flag_error(
+        "unknown command " +
+        Json::string(name).stringify() +
+        " for \"gh \{path}\"",
         path,
-      }.outcome()
+        full_help,
+      )
+      return Invalid(error.strip_suffix("\n").unwrap_or(error[:]).to_owned())
+    }
+    if path != "agent-task" {
+      return Display(page.render())
     }
   }
-}
-
-///|
-/// Only editable settings take explicit boolean values. Confirmation flags
-/// such as --yes must never be satisfied by a false value.
-fn boolean_assignments(
-  args : ArrayView[String],
-) -> (Array[String], Map[String, Bool]) {
-  let tokens = args.to_owned()
-  let values = Map([])
-  for i, arg in args {
-    if arg == "--" {
-      break
-    }
-    guard arg =~ (
-      re"^--" +
-      (re"[a-z][a-z\-]*" as key) +
-      re"=" +
-      (re"true|false" as value) +
-      re"$"
-    ) else {
-      continue
-    }
-    let name = key.to_owned()
-    let setting = match args {
-      ["repo", "edit", ..] =>
-        name.has_prefix("enable-") ||
-        name
-        is ("template"
-        | "allow-forking"
-        | "allow-update-branch"
-        | "delete-branch-on-merge")
-      ["repo", "fork", ..] => name is ("remote" | "clone")
-      ["release", "create" | "edit", ..] =>
-        name is ("draft" | "prerelease" | "latest")
-      ["ruleset" | "rs", ..] => name == "parents"
-      ["search", ..] =>
-        name is ("draft" | "locked" | "archived" | "merged" | "merge" | "fork")
-      _ => false
-    }
-    if setting {
-      tokens[i] = "--" + name
-      values[name] = value == "true"
-    }
+  if path != "version" {
+    bind(path, positional, matches, full_help)
   }
-  (tokens, values)
-}
-
-///|
-fn usage_path(args : ArrayView[String]) -> String {
-  let names = []
-  for word in args {
-    if word.has_prefix("-") || names.length() == 3 {
-      break
-    }
-    names.push(
-      match word {
-        "ls" => "list"
-        "rs" if names.is_empty() => "ruleset"
-        "co" if names.is_empty() => return "pr checkout"
-        _ => word
-      },
-    )
-    let name = names.join(" ")
-    if synopsis(name) is Some(_) {
-      return name
-    }
+  let parts = path.split(" ").map(s => s.to_owned()).collect()
+  let group = parts[0]
+  let action = parts.get(1).unwrap_or("")
+  let nested = parts.get(2).unwrap_or("")
+  let command = match commands[group].0 {
+    Version => return Display(VERSION + "\n")
+    Licenses => return Display(LICENSES + "\n")
+    Completion =>
+      return Display(
+        completion(
+          matches.values.get("shell").bind(v => v.last()).unwrap_or("bash"),
+        ),
+      )
+    Execute(command) => command
   }
-  names.join(" ")
+  let repository = if command is (Codespace | Attestation) {
+    None
+  } else if ticket_url(matches, command) is Some((slug, number)) {
+    matches.values["number"] = [number]
+    Some(slug)
+  } else if matches.values.get("repository") is Some(names) {
+    names.last()
+  } else {
+    matches.values.get("repo").bind(v => v.last())
+  }
+  Arguments::{ command, action, nested, matches, repository, full_help, path, }.outcome()
 }
 
 ///|
@@ -298,91 +210,37 @@ fn flag_error(
   message : String,
   path : String,
   full_help : Bool,
-  fallback~ : String = "",
+  parsing~ : Bool = false,
 ) -> String {
-  if full_help && command_manual(path) is Some(manual) {
-    return message + "\n\n" + manual
+  guard manual(path) is Some(page) else { return message + "\n" }
+  if full_help {
+    return message + "\n\n" + page.render()
   }
-  let message = match path {
-    "repo clone" | "gist clone" =>
-      message + "\nSeparate git clone flags with '--'."
-    "repo fork" => message + "\nSeparate git clone flags with `--`."
-    _ => message
-  }
-  match synopsis(path) {
-    Some((syntax, opts)) => usage_text(message, syntax, opts, flags=false)
-    None => message + "\n\n" + fallback
-  }
-}
-
-///|
-fn usage_error(
-  message : String,
-  path : String,
-  spec : Array[OptionSpec],
-) -> Outcome {
-  Invalid(usage_text(message, path, spec))
-}
-
-///|
-fn usage_text(
-  message : String,
-  path : String,
-  spec : Array[OptionSpec],
-  flags~ : Bool = true,
-) -> String {
-  message +
-  "\n\nUsage:  gh " +
-  path +
-  (if flags { " [flags]" } else { "" }) +
-  (if spec.is_empty() {
-    "\n"
+  let note = if !parsing {
+    ""
   } else {
-    "\n\nFlags:\n" + option_help(spec) + "\n  \n"
-  })
+    match path {
+      "repo clone" | "gist clone" => "\nSeparate git clone flags with '--'."
+      "repo fork" => "\nSeparate git clone flags with `--`."
+      _ => ""
+    }
+  }
+  let usage = message + note + "\n\nUsage:  gh " + page.usage + "\n"
+  let children = children_of(path)
+  if !children.is_empty() {
+    return usage + "\nAvailable commands:\n  " + children.join("\n  ") + "\n\n"
+  }
+  if page.flags.is_empty() {
+    return usage
+  }
+  usage + "\nFlags:\n" + option_help(page.flags) + "\n  \n"
 }
 
 ///|
-fn command_names(argv : ArrayView[String]) -> ArrayView[String] {
-  let start = if argv is ["help", ..] { 1 } else { 0 }
-  guard argv.get(start) is Some(name) else { return argv }
-  let canonical = match name {
-    "cs" => "codespace"
-    "agent-tasks" | "agent" | "agents" => "agent-task"
-    "skills" => "skill"
-    "at" => "attestation"
-    "ext" | "extensions" => "extension"
-    _ => name
-  }
-  let sub = argv.get(start + 1)
-  if canonical == "copilot" &&
-    start == 0 &&
-    sub is Some(s) &&
-    !(s is ("--help" | "-h" | "--" | "--remove")) {
-    return ["copilot", "--", ..argv[1:]][:]
-  }
-  let verb = match (canonical, sub) {
-    ("extension", Some("uninstall")) => Some("remove")
-    ("skill", Some("show")) => Some("preview")
-    ("skill", Some("add")) => Some("install")
-    _ => sub
-  }
-  if canonical == name &&
-    verb == sub &&
-    !(canonical == "extension" && verb == Some("exec")) {
-    return argv
-  }
-  let args = argv.to_owned()
-  args[start] = canonical
-  if verb is Some(value) {
-    args[start + 1] = value
-  }
-  if canonical == "extension" &&
-    verb == Some("exec") &&
-    start == 0 &&
-    args.length() > 2 &&
-    args[2] != "--" {
-    args.insert(2, "--")
-  }
-  args[:]
+fn children_of(path : String) -> Array[String] {
+  let prefix = if path.is_empty() { "" } else { path + " " }
+  [
+    for name in paths if name.strip_prefix(prefix) is Some(child) &&
+    !child.contains(" ") => child.to_owned()
+  ]
 }

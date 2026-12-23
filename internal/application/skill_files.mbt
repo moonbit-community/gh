@@ -120,6 +120,7 @@ async fn local_skill_files(
 fn discover_skills(
   files : Map[String, Bytes],
   choice : String?,
+  allow_empty~ : Bool = false,
 ) -> Array[Skill] raise {
   let result = []
   let names : Map[String, Bool] = Map([])
@@ -143,7 +144,9 @@ fn discover_skills(
     names[skill.name] = true
     result.push(skill)
   }
-  guard !result.is_empty() else { raise Failure("no matching skill found") }
+  guard allow_empty || !result.is_empty() else {
+    raise Failure("no matching skill found")
+  }
   result
 }
 

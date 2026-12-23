@@ -44,7 +44,23 @@ async fn Context::skills(self : Context, action : String) -> Unit {
   }
   if action == "publish" {
     let dir = args.value("directory").unwrap_or(".")
-    let items = discover_skills(local_skill_files(io, dir, false), None)
+    let items = discover_skills(
+      local_skill_files(io, dir, false),
+      None,
+      allow_empty=true,
+    )
+    if items.is_empty() {
+      let directory = (io.realpath)(dir)
+      raise Diagnostic(
+        "no skills found in " +
+        directory +
+        "\n" +
+        "  Expected SKILL.md in the directory, or skills in skills/*/SKILL.md,\n" +
+        "  skills/{scope}/*/SKILL.md, {prefix}/skills/*/SKILL.md,\n" +
+        "  {prefix}/skills/{scope}/*/SKILL.md, */SKILL.md, or\n" +
+        "  plugins/*/skills/*/SKILL.md",
+      )
+    }
     for item in items {
       io.print("✓ " + item.name + "\n")
       if args.flag("fix") && !args.flag("dry-run") {
@@ -201,11 +217,9 @@ async fn Context::installed_skills(self : Context, update : Bool) -> Unit {
   let (dir, scope, agent) = self.skill_dir()
   let io = self.app.io
   let selected = args.values("args")
-  guard !update || args.flag("all") != !selected.is_empty() else {
-    raise Failure("select skills by name or use --all")
-  }
   let rows : Array[Json] = []
   let found : Map[String, Bool] = Map([])
+  let pending = []
   for (name, kind) in (io.entries)(dir) {
     if !(kind is Folder) || (!selected.is_empty() && !selected.contains(name)) {
       continue
@@ -260,7 +274,7 @@ async fn Context::installed_skills(self : Context, update : Bool) -> Unit {
       }
       if !args.flag("dry-run") {
         new_skill.files["SKILL.md"] = new_skill.document()
-        (io.install)(folder, new_skill.files, true, Skill)
+        pending.push((folder, new_skill.files))
       }
       io.print(name + "\n")
     } else {
@@ -292,6 +306,20 @@ async fn Context::installed_skills(self : Context, update : Bool) -> Unit {
     }
     guard selected.all(key => found.contains(key)) else {
       raise Failure("skill not installed")
+    }
+    if !pending.is_empty() && !args.flag("all") {
+      guard self.app.can_prompt() else {
+        raise Diagnostic(
+          "updates available; re-run with --all to apply, or run interactively to confirm",
+        )
+      }
+      if !self.app.confirm("Update \{pending.length()} skill(s)?", default=true) {
+        (io.stderr)("Update cancelled.\n")
+        raise Exit(2)
+      }
+    }
+    for (folder, files) in pending {
+      (io.install)(folder, files, true, Skill)
     }
     return
   }

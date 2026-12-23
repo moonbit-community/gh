@@ -62,7 +62,7 @@ async test "dispatch inputs remain strings and rerun accepts 201 without a body"
       "return_run_details": true,
     },
   )
-  let retry = invoke(["run", "rerun", "50938668647", "--failed", "--debug"], replies=[
+  let retry = invoke(["run", "rerun", "50938668647", "--failed", "-d"], replies=[
     @testing.Canned::bytes(201),
   ])
   assert_eq(retry.code, 0)
@@ -229,4 +229,19 @@ async test "dispatch reports the run URL and a denied deletion reports its REST 
     denied.stderr,
     "HTTP 403: Forbidden (https://api.github.com/repos/acme/widgets/actions/runs/417)\n",
   )
+}
+
+///|
+async test "run rerun checks credentials before requiring a job or run" {
+  let args = ["run", "rerun", "-d"]
+  let signed_out = invoke(args, env={ "GH_REPO": "acme/widgets" })
+  assert_eq(signed_out.code, 4)
+  let signed_in = invoke(args)
+  assert_eq(signed_in.code, 1)
+  assert_true(
+    signed_in.stderr.has_prefix(
+      "`<run-id>` or `--job` required when not running interactively\n\nUsage:  gh run rerun",
+    ),
+  )
+  assert_true(signed_in.requests.is_empty())
 }

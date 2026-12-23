@@ -1,11 +1,10 @@
 ///|
-/// Long-form command manuals share switch names and value types with argparse.
 priv struct OptionSpec {
   name : String
   short : Char?
   value : String?
   about : String
-  repeat : Bool
+  choices : String
 }
 
 ///|
@@ -14,33 +13,115 @@ fn option(
   about : String,
   short? : Char,
   value? : String,
-  repeat~ : Bool = false,
+  choices~ : String = "",
 ) -> OptionSpec {
-  { name, short, value, about, repeat, }
+  { name, about, short, value, choices, }
 }
 
 ///|
-fn arguments(
-  spec : Array[OptionSpec],
-) -> (Array[@arg.FlagArg], Array[@arg.OptionArg]) {
-  let flags = []
-  let options = []
-  for opt in spec {
-    let { name, short, about, .. } = opt
-    if opt.value is None {
-      flags.push(@arg.FlagArg(name, short?, about~))
+/// Cobra may show another flag as a boolean flag's usage annotation.
+fn OptionSpec::switch(self : OptionSpec) -> Bool {
+  self.value is None || self.value is Some("--hostname" | "--all")
+}
+
+///|
+priv struct Manual {
+  usage : String
+  summary : String
+  intro : String
+  aliases : String
+  groups : String
+  flags : Array[OptionSpec]
+  inherited : Array[OptionSpec]
+  details : String
+}
+
+///|
+fn Manual::new(
+  usage : String,
+  summary : String,
+  intro : String,
+  aliases~ : String = "",
+  groups~ : String = "",
+  flags~ : Array[OptionSpec] = [],
+  inherited~ : Array[OptionSpec] = [],
+  details~ : String = "",
+) -> Manual {
+  { usage, summary, intro, aliases, groups, flags, inherited, details, }
+}
+
+///|
+fn Manual::render(self : Manual) -> String {
+  let parts = []
+  if self.intro != "" {
+    parts.push(self.intro)
+  }
+  parts.push("USAGE\n  gh " + self.usage)
+  if self.aliases != "" {
+    parts.push("ALIASES\n  " + self.aliases)
+  }
+  if self.groups != "" {
+    parts.push(self.groups)
+  }
+  if !self.flags.is_empty() {
+    parts.push("FLAGS\n" + option_help(self.flags))
+  }
+  parts.push("INHERITED FLAGS\n" + option_help(self.inherited))
+  parts.join("\n\n") + "\n\n" + self.details + "LEARN MORE\n" + MORE + "\n\n"
+}
+
+///|
+fn Manual::fields(self : Manual) -> Array[String]? {
+  guard self.details.strip_prefix("JSON FIELDS\n") is Some(rest) else {
+    return None
+  }
+  let fields = rest
+    .before("\n\n")
+    .unwrap_or(rest)
+    .split(",")
+    .map(f => f.trim().to_owned())
+    .collect()
+  fields.sort_by(String::lexical_compare)
+  Some(fields)
+}
+
+///|
+fn reference_help() -> String {
+  let sections = ["\n# gh reference"]
+  for path in paths {
+    if path == "codespace" {
+      sections.push("## gh co\n\nAlias for \"pr checkout\"")
+    }
+    let page = manual(path).unwrap()
+    // Resolving the built-in co alias initializes pr’s persistent flags in Cobra.
+    let flags = if path == "pr" {
+      [help_option, repo_option]
     } else {
-      options.push(
-        @arg.OptionArg(
-          name,
-          short?,
-          about~,
-          action=if opt.repeat { Append } else { Set },
-        ),
-      )
+      page.flags.filter(f => f.value != Some("[HOST/]OWNER/REPO"))
+    }
+    let usage = if flags.is_empty() {
+      page.usage
+      .trim_end()
+      .strip_suffix(" [flags]")
+      .unwrap_or(page.usage[:])
+      .to_owned()
+    } else {
+      page.usage
+    }
+    let prefix = match path.split(" ").count() {
+      1 => "## "
+      2 => "### "
+      _ => "#### "
+    }
+    sections.push(prefix + "gh " + usage + "\n\n" + page.summary)
+    if !flags.is_empty() {
+      sections.push(option_help(flags))
+    }
+    if page.aliases != "" {
+      sections.push("Aliases\n\n" + page.aliases)
     }
   }
-  (flags, options)
+  sections.join("\n\n") + "\n\n"
 }
 
 ///|
@@ -66,23 +147,6 @@ fn option_help(spec : Array[OptionSpec]) -> String {
 }
 
 ///|
-fn inherited(repo : Bool) -> String {
-  let flags = [option("help", "Show help for command")]
-  if repo {
-    flags.push(repo_option)
-  }
-  "INHERITED FLAGS\n" + option_help(flags)
-}
-
-///|
-let repo_option : OptionSpec = option(
-  "repo",
-  "Select another repository using the [HOST/]OWNER/REPO format",
-  short='R',
-  value="[HOST/]OWNER/REPO",
-)
-
-///|
 fn learn_more() -> String {
   "\n\nLEARN MORE\n" + MORE + "\n\n"
 }
@@ -90,118 +154,4 @@ fn learn_more() -> String {
 ///|
 fn section(name : String, text : String) -> String {
   "\n\n" + name + "\n  " + text.replace_all(old="\n", new="\n  ")
-}
-
-///|
-fn command_manual(path : String) -> String? {
-  if path == "api" {
-    return Some(
-      API_INTRO +
-      section("USAGE", "gh api <endpoint> [flags]") +
-      "\n\nFLAGS\n" +
-      option_help(api_options) +
-      "\n\n" +
-      inherited(false) +
-      section("EXAMPLES", API_EXAMPLES) +
-      section("ENVIRONMENT VARIABLES", API_ENVIRONMENT_VARIABLES) +
-      learn_more(),
-    )
-  }
-  if path is ("pr list" | "pr ls" | "issue list" | "issue ls") {
-    let pr = path.has_prefix("pr ")
-    let (group, intro, examples, fields) = if pr {
-      ("pr", PR_LIST_INTRO, PR_LIST_EXAMPLES, PR_LIST_JSON_FIELDS)
-    } else {
-      ("issue", ISSUE_LIST_INTRO, ISSUE_LIST_EXAMPLES, ISSUE_LIST_JSON_FIELDS)
-    }
-    return Some(
-      intro +
-      section("USAGE", "gh " + group + " list [flags]") +
-      section("ALIASES", "gh " + group + " ls") +
-      "\n\nFLAGS\n" +
-      option_help(ticket_options(pr)) +
-      "\n\n" +
-      inherited(true) +
-      section("JSON FIELDS", fields) +
-      section("EXAMPLES", examples) +
-      learn_more(),
-    )
-  }
-  if path is ("repo" | "issue") {
-    let issue = path == "issue"
-    let (intro, examples, arguments, summary) = if issue {
-      (ISSUE_INTRO, ISSUE_EXAMPLES, ISSUE_ARGUMENTS, issue_commands)
-    } else {
-      (REPO_INTRO, REPO_EXAMPLES, REPO_ARGUMENTS, repo_commands)
-    }
-    let general = []
-    let targeted = []
-    for name, about in summary {
-      let list = if name is ("list" | "create" | "status") {
-        general
-      } else {
-        targeted
-      }
-      list.push((name + ":").pad_end(15, ' ') + about)
-    }
-    let flags = if issue {
-      "\n\nFLAGS\n" + option_help([repo_option])
-    } else {
-      ""
-    }
-    return Some(
-      intro +
-      section("USAGE", "gh " + path + " <command> [flags]") +
-      section("GENERAL COMMANDS", general.join("\n")) +
-      section("TARGETED COMMANDS", targeted.join("\n")) +
-      flags +
-      "\n\n" +
-      inherited(false) +
-      section("ARGUMENTS", arguments) +
-      section("EXAMPLES", examples) +
-      learn_more(),
-    )
-  }
-  None
-}
-
-///|
-let issue_commands : Map[String, String] = {
-  "create": "Create a new issue",
-  "list": "List issues in a repository",
-  "status": "Show status of relevant issues",
-  "close": "Close issue",
-  "comment": "Add a comment to an issue",
-  "delete": "Delete issue",
-  "develop": "Manage linked branches for an issue",
-  "edit": "Edit issues",
-  "lock": "Lock issue conversation",
-  "pin": "Pin an issue",
-  "reopen": "Reopen issue",
-  "transfer": "Transfer issue to another repository",
-  "unlock": "Unlock issue conversation",
-  "unpin": "Unpin an issue",
-  "view": "View an issue",
-}
-
-///|
-let repo_commands : Map[String, String] = {
-  "create": "Create a new repository",
-  "list": "List repositories owned by user or organization",
-  "archive": "Archive a repository",
-  "autolink": "Manage autolink references",
-  "clone": "Clone a repository locally",
-  "delete": "Delete a repository",
-  "deploy-key": "Manage deploy keys in a repository",
-  "edit": "Edit repository settings",
-  "fork": "Create a fork of a repository",
-  "gitignore": "List and view available repository gitignore templates",
-  "license": "Explore repository licenses",
-  "read-dir": "List a directory in a repository (preview)",
-  "read-file": "Read a file from a repository (preview)",
-  "rename": "Rename a repository",
-  "set-default": "Configure default repository for this directory",
-  "sync": "Sync a repository",
-  "unarchive": "Unarchive a repository",
-  "view": "View a repository",
 }

@@ -1,8 +1,5 @@
 ///|
-fn ticket_url(
-  args : @arg.Matches,
-  command : Command,
-) -> (String, String)? raise {
+fn ticket_url(args : Matches, command : Command) -> (String, String)? raise {
   guard args.values.get("number").bind(ns => ns.last()) is Some(text) &&
     text.strip_prefix("https://") is Some(path) else {
     return None
@@ -27,14 +24,16 @@ pub struct Arguments {
   action : String
   nested : String
   repository : String?
-  priv matches : @arg.Matches
+  priv matches : Matches
   priv full_help : Bool
   priv path : String
 }
 
 ///|
-pub fn Arguments::validate_fields(self : Arguments) -> Unit raise {
-  guard json_fields(self.path) is Some(allowed) else { return }
+fn Arguments::validate_fields(self : Arguments) -> Unit raise {
+  guard manual(self.path).bind(page => page.fields()) is Some(allowed) else {
+    return
+  }
   guard self.value("json") is Some(_) else {
     for name in ["jq", "template"] {
       if self.value(name) is Some(_) {
@@ -45,7 +44,7 @@ pub fn Arguments::validate_fields(self : Arguments) -> Unit raise {
     }
     return
   }
-  if self.flag("web") {
+  if self.flag_value("web") is Some(_) {
     raise UsageError("cannot use `--web` with `--json`\n")
   }
   for field in self.csv("json") {
@@ -127,28 +126,15 @@ pub fn Arguments::csv(self : Arguments, name : String) -> Array[String] {
 /// resolving a checkout, looking up credentials or opening files.
 fn Arguments::outcome(self : Arguments) -> Outcome {
   match (self.command, self.action) {
-    (Codespace, "ports") if self.nested == "forward" &&
-      self.values("ports").is_empty() =>
-      return Invalid("requires at least 1 arg(s), only received 0\n")
-    (Codespace, "ssh") if self.value("server-port") is Some(port) =>
-      if (Some(@string.parse_int(port)) catch { _ => None }) is None {
-        let quoted = Json::string(port).stringify()
-        return Invalid(
-          usage_text(
-            "invalid argument \{quoted} for \"--server-port\" flag: strconv.ParseInt: parsing \{quoted}: invalid syntax",
-            "codespace ssh [<flags>...] [-- <ssh-flags>...] [<command>]",
-            remote_options(copy=false),
-            flags=false,
-          ),
-        )
-      }
     (Auth, "login") if self.flag("with-token") =>
       for key in ["web", "scopes"] {
         if self.flag(key) || self.value(key) is Some(_) {
-          return usage_error(
-            "specify only one of `--\{key}` or `--with-token`",
-            "auth login",
-            login_options,
+          return Invalid(
+            flag_error(
+              "specify only one of `--\{key}` or `--with-token`",
+              self.path,
+              self.full_help,
+            ),
           )
         }
       }
@@ -170,7 +156,7 @@ fn Arguments::outcome(self : Arguments) -> Outcome {
         None
       }
       if error is Some(msg) {
-        return usage_error(msg, "release download [<tag>]", download_options)
+        return Invalid(flag_error(msg, self.path, self.full_help))
       }
     }
     (Attestation, "trusted-root") => {
@@ -183,14 +169,13 @@ fn Arguments::outcome(self : Arguments) -> Outcome {
         )
       }
     }
-    (Skill, "search") if self.values("args").is_empty() =>
-      return usage_error(
-        "cannot search: query argument required", "skill search <query>", skill_search_options,
-      )
     (Skill, "publish") if self.flag("fix") && self.flag("dry-run") =>
-      return usage_error(
-        "specify only one of `--fix` or `--dry-run`", "skill publish [<directory>]",
-        publish_options,
+      return Invalid(
+        flag_error(
+          "specify only one of `--fix` or `--dry-run`",
+          self.path,
+          self.full_help,
+        ),
       )
     _ => ()
   }
@@ -198,18 +183,12 @@ fn Arguments::outcome(self : Arguments) -> Outcome {
 }
 
 ///|
-pub fn Arguments::validate_auth(
-  self : Arguments,
-  interactive~ : Bool,
-) -> Unit raise {
-  if interactive ||
-    self.action != "refresh" ||
-    self.value("hostname") is Some(_) {
-    return
+pub fn check_copy(paths : Array[String]) -> Unit raise {
+  if !paths.any(s => s.has_prefix("remote:")) {
+    raise UsageError(
+      flag_error(
+        "at least one argument must have a 'remote:' prefix", "codespace cp", false,
+      ),
+    )
   }
-  raise UsageError(
-    usage_text(
-      "--hostname required when not running interactively", "auth refresh", refresh_options,
-    ),
-  )
 }

@@ -251,6 +251,34 @@ const LOCAL_TOKEN =
   #|auth login --web
   #|auth refresh --hostname github.com
   #|auth logout
+  #|auth setup-git --force
+  #|repo create
+  #|repo create acme/widgets
+  #|repo create acme/widgets --public --private
+  #|repo create --private
+  #|repo create sample --private --push
+  #|repo create sample --private --include-all-branches
+  #|repo delete acme/widgets --yes=false
+  #|repo archive
+  #|repo unarchive
+  #|repo autolink delete 3
+  #|repo rename
+  #|repo rename demo
+  #|repo list --archived --no-archived
+  #|repo list --fork --source
+  #|gist delete 1
+  #|gpg-key delete 1
+  #|ssh-key delete 1
+  #|label delete demo --yes=false
+  #|pr checkout
+  #|pr review
+  #|pr checks --fail-fast
+  #|pr merge --merge --squash
+  #|run rerun -d
+  #|run cancel
+  #|run delete
+  #|run watch
+  #|run view
   #|pr list --web --json title
   #|pr list --jq .
   #|issue list --template .
@@ -283,6 +311,7 @@ const AGENT =
 const READ_ONLY =
   #|auth status --json hosts
   #|auth status --active
+  #|pr view 7 -R moonbit-community/gh --comments=false --json number
   #|api repos/{owner}/{repo} --jq .full_name
   #|browse -n --actions
   #|browse -n 7 -R cli/cli
@@ -330,12 +359,6 @@ const READ_ONLY =
 fn equivalent(line : String, a : String, b : String) -> Bool {
   if line == "licenses" {
     return a.contains("MIT") && b.contains("MIT")
-  }
-  if line == "completion -s bash" {
-    return a.contains("complete ") &&
-      b.contains("complete ") &&
-      a.contains("gh") &&
-      b.contains("gh")
   }
   if a == b {
     return true

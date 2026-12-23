@@ -160,6 +160,9 @@ pub async fn Store::import_aliases(
   text : String,
   clobber~ : Bool,
 ) -> Unit {
+  if text.trim().is_empty() {
+    return
+  }
   let documents = @yaml.Yaml::load_from_string(text) catch {
     _ => raise Failure("invalid YAML")
   }

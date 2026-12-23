@@ -13,9 +13,20 @@ pub async fn Application::run(
   argv : ArrayView[String],
 ) -> Int32 {
   try {
+    if argv is ["__complete" | "__completeNoDesc" as name, .. words] {
+      let (out, err) = @cli.complete(
+        words,
+        self.config.aliases(),
+        descriptions=name == "__complete",
+      )
+      self.io.print(out)
+      (self.io.stderr)(err)
+      return 0
+    }
     let name = @cli.alias_name(argv)
     let aliases = if name is Some(_) ||
-      argv is ([] | ["-h"] | ["--help"] | ["help", ..]) {
+      argv is ([] | ["help", ..]) ||
+      (argv is [arg, ..] && arg.has_prefix("-")) {
       self.config.aliases()
     } else {
       Map([])
@@ -37,7 +48,20 @@ pub async fn Application::run(
     ].any(key => (self.io.env)(key).unwrap_or("") != "")
     match @cli.parse(argv, aliases~, full_help~) {
       Display(text) => {
-        self.io.print(text)
+        self.io.print(
+          if text.contains("{copilot-dir}") {
+            text.replace_all(
+              old="{copilot-dir}",
+              new=self.data_dir() + "/copilot",
+            )
+          } else {
+            text
+          },
+        )
+        0
+      }
+      Notice(text) => {
+        (self.io.stderr)(text)
         0
       }
       Invalid(text) => {

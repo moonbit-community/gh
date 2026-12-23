@@ -8,13 +8,12 @@ injected streams as results arrive.
 
 ## Adding a command
 
-1. Declare the arguments in `internal/cli`. The registry in `command.mbt`
-   supplies parser definitions, completion and the typed command used for
-   dispatch. Parsing has no filesystem, Git or network dependencies.
-   Keep the short usage text and exportable field names in `usage.mbt`
-   and `json_fields.mbt` aligned with the command. The wording comes from
-   [gh 2.102.0](https://github.com/cli/cli/tree/v2.102.0/pkg/cmd)
-   under [MIT](LICENSE.gh.txt).
+1. Update the pinned command catalog in `internal/cli` as described below.
+   `command.mbt` selects the dispatch target and root help category.
+   `flags.mbt` consumes options, `positionals.mbt` binds operands, and
+   `validation.mbt` checks command requirements once the account is known.
+   Keep checks that precede sign-in in the parser. Parsing has no filesystem,
+   Git or network dependencies.
 2. Select repository scope and dispatch in `internal/application/dispatch.mbt`.
    Keep local actions independent of authentication. Add command behavior
    beside other commands in the same group.
@@ -31,7 +30,7 @@ injected streams as results arrive.
 `internal/host/process` invokes Git, the browser, macOS Keychain and `codesign` directly.
 `internal/config` owns YAML settings, aliases and account selection.
 
-The client uses core argparse, gaato/mttp, moonjq, YAML, Snappy, mooncrypt
+The client uses gaato/mttp, moonjq, YAML, Snappy, mooncrypt
 and Sigstore. `internal/format` implements the supported template functions.
 [Secret uploads](https://docs.github.com/en/rest/guides/encrypting-secrets-for-the-rest-api)
 use the [sealed box format](https://doc.libsodium.org/public-key_cryptography/sealed_boxes).
@@ -56,6 +55,7 @@ moon fmt --check
 moon fmt --check tests/wasm_contract.mbtx
 moon fmt --check tests/compare.mbtx
 moon fmt --check tests/compare_writes.mbtx
+moon fmt --check tests/upstream.mbtx
 ```
 
 Review the generated interfaces when changing package boundaries. Use
@@ -69,17 +69,50 @@ for the host platform.
 
 ```sh
 export GH_REFERENCE=/path/to/gh
+moonx tests/upstream.mbtx
+GH_COMPARE_LEAVES=1 moonx tests/compare.mbtx
 moonx tests/compare.mbtx
 moon test tests/commands/reference_test.mbt
 moon test tests/commands/codespace_test.mbt
 moon test internal/github/relay
 ```
 
-The first command creates separate temporary homes for both clients. It
-compares exit status and both output streams, including the signed-out
-path for every leaf command. It compares JSON as data and checks key
-markers for shell completion and license output. The second command
-compares REST operations, request bodies and piped output. The reference
+The upstream check follows [cmd's spelling and behavior checks](https://github.com/moonbit-community/cmd/blob/8b240cd5/tools/README.md).
+It enumerates the [reference tree](https://github.com/cli/cli/blob/v2.102.0/pkg/cmd/root/help_reference.go)
+and launches both executables with isolated configuration, empty stdin and
+a blocked proxy. It compares exit code, stdout and stderr exactly for help,
+defaults, shell scripts and parser probes. An invalid trailing flag checks
+that each earlier option was consumed. Separate checks cover the actual
+dependency licenses, device login without a client ID and offline trust
+metadata failures. These outputs depend on the implementation or transport.
+The client also identifies its own build and telemetry policy.
+
+The macOS CI job verifies the archive checksum and regenerates the catalog
+before comparing it with the committed files. When upgrading, change the
+version and checksum together, then run the following with the new binary.
+
+```sh
+moonx tests/upstream.mbtx --generate
+moon fmt internal/cli
+git diff -- internal/cli
+```
+
+Review new paths, flag types, enum choices and examples before updating
+the expected counts. The generator reads help and probes string enums.
+The resulting `catalog.mbt` supplies accepted spellings, short aliases,
+diagnostics, JSON field names, help and completion. A dedicated token
+parser implements explicit Boolean assignments, command-specific `-h`
+and clustered short flags in input order. Core argparse could not express
+those pflag rules and diagnostic ordering through its command declarations.
+Static topics and Cobra's shell templates live in `documentation.mbt` and
+`completion_scripts.mbt`. The shipped command never invokes the reference
+client. The [GitHub CLI text](LICENSE.gh.txt) and [Cobra templates](LICENSE)
+retain their respective licenses.
+
+The leaf check compares argument failures on every leaf and four invalid
+invocations on each command with JSON field selection. The offline suite compares JSON as data, checks signed-out behavior and exercises
+commands with synthetic accounts. The request tests in `reference_test.mbt`
+compare REST operations, request bodies and piped output. The reference
 client uses a loopback proxy with synthetic credentials and responses.
 The proxy never forwards requests. Without `GH_REFERENCE`, `moon test`
 still checks the MoonBit implementation against the fixtures.
@@ -101,12 +134,6 @@ read-only checks against public repositories. The script also compares a
 downloaded asset, verifies its signed release, refreshes both TUF mirrors
 and checks a public GHCR image with registry-hosted evidence. It logs retries for
 transport errors. Rapidly changing lists can differ between requests.
-
-Run `GH_COMPARE_LEAVES=1 moonx tests/compare.mbtx` to enumerate the
-reference command tree and compare argument errors on every leaf.
-The suite also exercises four invalid invocations on each path that
-offers JSON field selection. Some commands check positional arguments
-before examining the field names. No credentials are needed.
 
 ### Write comparisons
 
