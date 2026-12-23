@@ -1,4 +1,17 @@
 ///|
+async fn Context::change_run(
+  self : Context,
+  change : @ops.RunAction,
+  id : String,
+) -> Unit {
+  let request = change.request(self.repository(), id)
+  let reply = self.client.send(request)
+  if reply.failed() {
+    raise Diagnostic(self.client.http_error(request.url, reply))
+  }
+}
+
+///|
 fn run_fields(row : Json) -> Json {
   let out = common_fields(row)
   for
@@ -103,12 +116,7 @@ async fn Context::runs(self : Context, action : String) -> Unit {
     guard j =~ re"^[1-9][0-9]*$" else { raise Failure("invalid job ID") }
     let path = "\{@ops.actions_path(repo)}/jobs/\{j}"
     if action == "rerun" {
-      return @ops.RunAction::execute(
-        RerunJob(debug=args.flag("debug")),
-        self.client,
-        repo,
-        j,
-      )
+      return self.change_run(RerunJob(debug=args.flag("debug")), j)
     }
     let job = self.client.request(@http.Request::get(path))
     if args.flag("web") {
@@ -150,7 +158,7 @@ async fn Context::runs(self : Context, action : String) -> Unit {
     _ => None
   }
   if change is Some(change) {
-    change.execute(self.client, repo, id)
+    self.change_run(change, id)
     match change {
       Cancel(force~) => {
         let verb = if force { "force cancel" } else { "cancel" }

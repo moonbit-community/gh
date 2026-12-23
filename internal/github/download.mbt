@@ -70,7 +70,7 @@ pub async fn Client::upload_asset(
       "\{origin}/repos/\{repo.slug()}/releases/\{id}/assets",
     )
     .query("name", name)
-    .body_bytes(bytes)
+    .body_bytes(bytes, content_type=@mime.guess_type(name))
   let req = if label is Some(text) { req.query("label", text) } else { req }
   self.check(self.exchange(req, authenticated=true))
 }

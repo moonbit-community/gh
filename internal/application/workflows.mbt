@@ -46,7 +46,10 @@ async fn Context::workflows(self : Context, action : String) -> Unit {
         }
         Json::object(inputs)
       }
-      @ops.dispatch_workflow(self.client, repo, id, ref_name, inputs)
+      let url = @ops.dispatch_workflow(self.client, repo, id, ref_name, inputs)
+      if url is Some(value) {
+        self.app.io.print(value + "\n")
+      }
     }
     "enable" | "disable" =>
       ignore(self.client.request(@http.Request::put(endpoint + "/" + action)))

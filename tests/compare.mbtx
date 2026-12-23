@@ -15,6 +15,7 @@ const OFFLINE =
   #|nonexistent --help
   #|auth status --json hosts
   #|auth status -h github.com
+  #|pr list --jq .
   #|pr ls
   #|pr ls --help
   #|pr list --not-a-flag
@@ -241,6 +242,9 @@ const OFFLINE =
 
 ///|
 const LOCAL_TOKEN =
+  #|pr list --web --json title
+  #|pr list --jq .
+  #|issue list --template .
   #|cs cp file.txt
   #|cs cp a b
   #|cs ports forward
@@ -294,6 +298,7 @@ const READ_ONLY =
   #|discussion view 15162 --json number,title
   #|release verify v2.102.0 --format json --jq .verificationResult.statement.predicate.tag
   #|release download v2.102.0 -p gh_2.102.0_checksums.txt
+  #|attestation download gh_2.102.0_checksums.txt -R cli/cli
   #|release verify-asset v2.102.0 gh_2.102.0_checksums.txt --format json --jq .verificationResult.statement.predicate.tag
   #|label list -L 3 --json name,color
   #|search issues --repo cli/cli --state open -L 3 --json number,title
@@ -432,11 +437,101 @@ async fn main {
       )
     }
   }
+  // Read the command inventory from the pinned upstream binary. A missing
+  // subcommand must not quietly shrink the set of comparisons.
+  if !live && @env.get_env_var("GH_COMPARE_LEAVES") == Some("1") {
+    let (status, reference_text, _) = run(true, ["help", "reference"])
+    assert_eq(status, 0)
+    let paths : Map[String, Bool] = Map([])
+    let mut current = ""
+    for line in reference_text.split("\n") {
+      if line.has_prefix("##") &&
+        line.split_once(" gh ") is Some((heading, text)) {
+        current = text
+          .split(" ")
+          .take(heading.length() - 1)
+          .map(s => s.to_owned())
+          .collect()
+          .join(" ")
+        paths[current] = false
+      } else if line.trim_start().has_prefix("--json fields ") {
+        paths[current] = true
+      }
+    }
+    let leaves = [
+      for path, _ in paths if !paths.keys().any(p => p.has_prefix(path + " ")) =>
+        path
+    ]
+    assert_eq(leaves.length(), 197)
+    env["GH_TOKEN"] = "fixture"
+    let mut failed = 0
+    let mut count = 0
+    async fn compare_error(args : Array[String]) -> Unit {
+      let a = run(true, args)
+      let b = run(false, args)
+      count += 1
+      if a.0 != 1 || a != b {
+        failed += 1
+        println("DIFF " + args.join(" ") + " (exit \{a.0} / \{b.0})")
+      }
+    }
+    for path in leaves {
+      let args = path.split(" ").map(s => s.to_owned()).collect()
+      // Copilot forwards unknown arguments to an external CLI. Keep installed
+      // copies out of this synthetic missing-executable test.
+      let path_env = env.get("PATH")
+      if path == "copilot" {
+        env["PATH"] = work
+      }
+      compare_error([..args, "--invalid-audit-flag"])
+      if path_env is Some(value) {
+        env["PATH"] = value
+      }
+    }
+    for path, json in paths {
+      if !json {
+        continue
+      }
+      let args = path.split(" ").map(s => s.to_owned()).collect()
+      compare_error([..args, "--json", "impossibleField"])
+      compare_error([..args, "--json"])
+      compare_error([..args, "--jq", "."])
+      compare_error([..args, "--template", "{{.}}"])
+    }
+    println(
+      "\{leaves.length()} leaf commands, \{count} argument comparisons, \{failed} differences",
+    )
+    assert_eq(failed, 0)
+    return
+  }
   let mut failed = 0
   let mut gated = 0
   let mut success = 0
   let groups = if live { [READ_ONLY] } else { [OFFLINE, LOCAL_TOKEN, AGENT] }
   let mut total = 0
+  if live {
+    for
+      tmpl in [
+        "{{printf \"%-6s:%v/%q/%T\" .name .isPrivate .name .name}}", "{{.name | printf \"%s | repo\"}} {{if eq (len .name) 3}}ok{{end}}",
+        "{{tablerow \"one\" .name}}{{tablerow \"three\" (truncate 6 \"abcdefghi\")}}{{tablerender}}",
+        "{{timefmt \"2006-01-02\" .createdAt}} ({{timeago .createdAt}})", "{{printf \"%03d/%d/%T\" (len .name) 3 2}}",
+        "{{hyperlink \"https://github.com/cli/cli\" .name}}",
+      ] {
+      let args = [
+        "repo", "view", "cli/cli", "--json", "name,isPrivate,createdAt", "--template",
+        tmpl,
+      ]
+      let original = observe(true, args)
+      let candidate = observe(false, args)
+      total += 1
+      if original.0 != 0 || original != candidate {
+        failed += 1
+        println("DIFF template " + tmpl)
+      } else {
+        success += 1
+      }
+    }
+  }
   for group, cases in groups {
     if group == 1 {
       env["GH_TOKEN"] = "fixture"
@@ -462,6 +557,17 @@ async fn main {
         let filename = "/gh_2.102.0_checksums.txt"
         @fs.read_binary(work + "/reference" + filename) ==
         @fs.read_binary(work + "/moon" + filename)
+      } else if live &&
+        args is ["attestation", "download", ..] &&
+        a.0 == 0 &&
+        b.0 == 0 {
+        let file = a.1.trim().after("available at ").unwrap_or("")
+        guard file =~ re"^sha256[:\-][a-f0-9]{64}\.jsonl$" else {
+          fail("missing attestation file")
+        }
+        let name = "/" + file.to_owned()
+        @json.parse(@fs.read_text(work + "/reference" + name)) ==
+        @json.parse(@fs.read_text(work + "/moon" + name))
       } else {
         true
       }

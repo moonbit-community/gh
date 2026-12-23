@@ -32,10 +32,14 @@ async test "codespace output selects documented fields and excludes relay creden
     replies=[ok(space)],
   )
   assert_eq(@json.parse(days.text()), { "retentionPeriodDays": 2 })
-  let view = invoke(["cs", "view", "-c", "demo", "--json", "connection"], replies=[
-    ok(space),
-  ])
+  let view = invoke(["cs", "view", "-c", "demo", "--json", "connection"])
   assert_eq(view.code, 1)
+  assert_true(view.requests.is_empty())
+  assert_true(
+    view.stderr.has_prefix(
+      "Unknown JSON field: \"connection\"\nAvailable fields:\n",
+    ),
+  )
   assert_false((view.text() + view.stderr).contains("hidden"))
   let urls = []
   let code = invoke(["cs", "code", "-c", "demo"], browser=urls, replies=[
@@ -251,6 +255,11 @@ async test "attestation downloads bind to the artifact digest and reject malform
   assert_true(result.requests[0].request.url.contains(digest))
   let bundle = files.keys().find_first(k => k.has_suffix(".jsonl")).unwrap()
   assert_true(bundle.contains(digest))
+  assert_eq(result.stderr, "")
+  assert_eq(
+    result.text(),
+    "Wrote attestations to file \{bundle}.\nAny previous content has been overwritten\n\nThe trusted metadata is now available at \{bundle}\n",
+  )
   let invalid = invoke(
     [
       "attestation", "verify", "artifact", "-R", "acme/widgets", "--bundle", bundle,
@@ -454,4 +463,29 @@ async test "extension search, browse and upgrades separate local state from repo
   )
   assert_eq(upgrade.code, 0, msg=upgrade.stderr)
   assert_eq(git, [["-C", "/data/gh/extensions/gh-demo", "fetch", "--dry-run"]])
+}
+
+///|
+async test "JSON field validation precedes data access, but follows the authentication check" {
+  let args = ["issue", "view", "123", "--json", "number,missing"]
+  let signed_out = invoke(args, env={})
+  assert_eq(signed_out.code, 4)
+  let result = invoke(args)
+  assert_eq(result.code, 1)
+  assert_true(
+    result.stderr.has_prefix(
+      "Unknown JSON field: \"missing\"\nAvailable fields:\n",
+    ),
+  )
+  assert_true(result.requests.is_empty())
+  let row = ok({ "number": 123, "title": "Title", "state": "open" })
+  let filtered = invoke(
+    [
+      "issue", "view", "123", "--json", "title", "--template", "ignore", "--jq",
+      ".title",
+    ],
+    replies=[row],
+  )
+  assert_eq(filtered.code, 0, msg=filtered.stderr)
+  assert_eq(filtered.text(), "Title\n")
 }

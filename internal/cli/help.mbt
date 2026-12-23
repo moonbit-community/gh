@@ -7,7 +7,7 @@ const LICENSES =
   #|  gaato/mttp, gaato/mttp_core, gaato/brotli, gaato/codec, gaato/codec_bytes
   #|  gaato/deflate, gaato/zstd, gaato/snappy, moonbit-community/moonjq, sjq497/shellwords
   #|  moonbitstack/mooncrypt, moonbitstack/moonbase, moonbitstack/moondate
-  #|  moonbitstack/moonseed, moonrockz/sigstore
+  #|  moonbitstack/moonseed, moonbitstack/moonmime, moonbitstack/moonucd, moonrockz/sigstore
   #|
   #|moonbit-community/yaml — MIT
   #|Copyright 2025-2025 International Digital Economy Academy.

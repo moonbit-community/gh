@@ -6,14 +6,15 @@ priv enum Filter {
 
 ///|
 fn output_filter(args : @cli.Arguments) -> Filter? raise {
-  if args.value("template") is Some(expr) {
+  if args.value("jq") is Some(expr) && !expr.is_empty() {
+    return Some(
+      Jq(@jq.parse(expr) catch { _ => raise Failure("invalid jq expression") }),
+    )
+  }
+  if args.value("template") is Some(expr) && !expr.is_empty() {
     return Some(Template(@format.parse(expr)))
   }
-  args
-  .value("jq")
-  .map(expr => {
-    Jq(@jq.parse(expr) catch { _ => raise Failure("invalid jq expression") })
-  })
+  None
 }
 
 ///|
@@ -24,14 +25,7 @@ async fn Application::json(
   escapes~ : Bool = false,
 ) -> Unit {
   if query is Some(Template(template)) {
-    let text = template.render(data)
-    self.io.print(
-      if escapes {
-        text
-      } else {
-        text.replace_all(old="\u001b", new="")
-      },
-    )
+    self.io.print(template.render(data, escapes~))
   } else if query is Some(Jq(query)) {
     let results = query.eval_all(data) catch {
       _ => raise Failure("jq evaluation failed")
@@ -90,6 +84,7 @@ async fn Context::show(
 ///|
 fn clean(text : String) -> String {
   text
+  .replace_all(old="\u001b", new="")
   .replace_all(old="\t", new=" ")
   .replace_all(old="\r", new=" ")
   .replace_all(old="\n", new=" ")

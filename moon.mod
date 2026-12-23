@@ -1,6 +1,6 @@
 name = "cli/gh"
 
-version = "0.1.5"
+version = "0.1.6"
 
 readme = "README.md"
 
@@ -25,6 +25,8 @@ import {
   "moonbitstack/moonseed@0.2.2",
   "moonbitstack/moonrpc@0.23.0",
   "moonbitstack/moonhttp@0.17.0",
+  "moonbitstack/moonmime@0.3.4",
+  "moonbitstack/moonucd@0.2.2",
   "moonbitstack/moondate@0.2.3",
   "moonrockz/sigstore@0.25.0",
   "sjq497/shellwords@0.6.1",

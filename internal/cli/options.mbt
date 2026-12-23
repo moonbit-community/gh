@@ -31,19 +31,8 @@ let output_options : Array[@arg.OptionArg] = [
     "json",
     about="Output a comma-separated selection of JSON fields",
   ),
-  @arg.OptionArg(
-    "jq",
-    short='q',
-    requires=["json"],
-    about="Filter the selected fields with jq",
-  ),
-  @arg.OptionArg(
-    "template",
-    short='t',
-    requires=["json"],
-    conflicts_with=["jq"],
-    about="Format selected JSON fields",
-  ),
+  @arg.OptionArg("jq", short='q', about="Filter the selected fields with jq"),
+  @arg.OptionArg("template", short='t', about="Format selected JSON fields"),
 ]
 
 ///|

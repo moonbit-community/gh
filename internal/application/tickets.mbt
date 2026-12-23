@@ -293,9 +293,47 @@ async fn Context::tickets(
   match action {
     "view" => self.ticket_view(kind, n)
     "checks" => self.checks(n)
-    "ready" => @ops.ready(self.client, repo, n, undo=args.flag("undo"))
+    "ready" => {
+      let undo = args.flag("undo")
+      let row = kind.view(self.client, repo, n)
+      if row is { "state": "closed", .. } {
+        raise Diagnostic(
+          "✗ Pull request \{repo.slug()}#\{n} is closed. Only draft pull requests can be marked as \"ready for review\"",
+        )
+      }
+      let changed = @ops.field(row, "draft") != Json::boolean(undo)
+      if changed {
+        @ops.ready(self.client, row, undo~)
+      }
+      let icon = if changed { "✓" } else { "!" }
+      let verb = if !changed {
+        "already"
+      } else if undo {
+        "converted to"
+      } else {
+        "marked as"
+      }
+      let status = if !undo {
+        "ready for review"
+      } else if changed {
+        "draft"
+      } else {
+        "in draft"
+      }
+      (self.app.io.stderr)(
+        "\{icon} Pull request \{repo.slug()}#\{n} is \{verb} \"\{status}\"\n",
+      )
+    }
     "checkout" => self.checkout(n)
-    "pin" => @ops.TicketChange::apply(Pin, self.client, repo, n)
+    "pin" | "unpin" => {
+      let row = kind.view(self.client, repo, n)
+      let pin = action == "pin"
+      let change : @ops.TicketChange = if pin { Pin } else { Unpin }
+      change.apply(self.client, repo, row)
+      let verb = if pin { "Pinned" } else { "Unpinned" }
+      let title = clean(@ops.text(row, "title"))
+      (self.app.io.stderr)("✓ \{verb} issue \{repo.slug()}#\{n} (\{title})\n")
+    }
     "develop" =>
       if args.flag("list") {
         let rows = @ops.issue_branches(self.client, repo, n)
@@ -346,21 +384,31 @@ async fn Context::tickets(
       fields["draft"] = Json::boolean(args.flag("draft"))
       self.app.io.print(@ops.revert_pull(self.client, repo, n, fields) + "\n")
     }
-    "unpin" => @ops.TicketChange::apply(Unpin, self.client, repo, n)
-    "delete" => @ops.TicketChange::apply(Delete, self.client, repo, n)
+    "delete" =>
+      @ops.TicketChange::apply(
+        Delete,
+        self.client,
+        repo,
+        kind.view(self.client, repo, n),
+      )
     "transfer" => {
       let destination = @github.Repository::parse(
         args.required("destination"),
         default_host=repo.host,
       )
-      @ops.TicketChange::apply(Transfer(destination), self.client, repo, n)
+      @ops.TicketChange::apply(
+        Transfer(destination),
+        self.client,
+        repo,
+        kind.view(self.client, repo, n),
+      )
     }
     "update-branch" =>
       @ops.TicketChange::apply(
         UpdateBranch(rebase=args.flag("rebase")),
         self.client,
         repo,
-        n,
+        kind.view(self.client, repo, n),
       )
     "lock" | "unlock" =>
       @ops.lock(
@@ -408,12 +456,27 @@ async fn Context::tickets(
           reason.replace_all(old=" ", new="_"),
         )
       }
+      let current = kind.view(self.client, repo, n)
+      let noun = if kind == Issue { "Issue" } else { "Pull request" }
+      let title = clean(@ops.text(current, "title"))
+      let subject = "\{repo.slug()}#\{n} (\{title})"
+      let report = self.app.io.stderr
+      if kind == Pull && current is { "merged_at": String(_), .. } {
+        let verb = if action == "close" { "closed" } else { "reopened" }
+        raise Diagnostic(
+          "✗ Pull request \{subject} can't be \{verb} because it was already merged",
+        )
+      }
+      if @ops.text(current, "state") == state {
+        return report("! \{noun} \{subject} is already \{state}\n")
+      }
+      let verb = if action == "close" { "Closed" } else { "Reopened" }
+      let message = "✓ \{verb} \{noun.to_lower()} \{subject}\n"
       if args.value("duplicate-of") is Some(value) {
         let other = @ops.issue_reference(repo, value)
         guard other.0.slug() != repo.slug() || other.1 != n else {
           raise Failure("cannot close an issue as a duplicate of itself")
         }
-        let current = kind.view(self.client, repo, n)
         let duplicate = kind.view(self.client, other.0, other.1)
         if args.value("comment") is Some(body) {
           ignore(@ops.comment(self.client, repo, n, body))
@@ -430,7 +493,7 @@ async fn Context::tickets(
             },
           ),
         )
-        return
+        return report(message)
       }
       let cleanup = if args.flag("delete-branch") {
         Some(self.pull_head(n))
@@ -441,6 +504,7 @@ async fn Context::tickets(
         ignore(@ops.comment(self.client, repo, n, body))
       }
       ignore(kind.edit(self.client, repo, n, fields))
+      report(message)
       if cleanup is Some((head, base, oid)) {
         self.delete_merged_branch(repo, head, base, oid)
       }

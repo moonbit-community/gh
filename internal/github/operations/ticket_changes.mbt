@@ -12,10 +12,9 @@ pub async fn TicketChange::apply(
   self : TicketChange,
   client : @github.Client,
   repo : @github.Repository,
-  number : Int32,
+  row : Json,
 ) -> Unit {
   let kind : Ticket = if self is UpdateBranch(..) { Pull } else { Issue }
-  let row = kind.view(client, repo, number)
   guard row is { "node_id": String(id), .. } else {
     raise Failure("missing node ID")
   }

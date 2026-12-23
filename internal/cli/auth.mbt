@@ -76,8 +76,8 @@ fn auth_command(cmd : String) -> @arg.Command {
         options=[
           host,
           @arg.OptionArg("json"),
-          @arg.OptionArg("jq", requires=["json"]),
-          @arg.OptionArg("template", requires=["json"], conflicts_with=["jq"]),
+          @arg.OptionArg("jq"),
+          @arg.OptionArg("template"),
         ],
         flags=[
           @arg.FlagArg("show-token", short='t'),

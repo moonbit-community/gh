@@ -56,7 +56,11 @@ async test "dispatch inputs remain strings and rerun accepts 201 without a body"
   )
   assert_true(
     r.body(0) ==
-    { "ref": "fix/ci", "inputs": { "deploy": "false", "count": "2" } },
+    {
+      "ref": "fix/ci",
+      "inputs": { "deploy": "false", "count": "2" },
+      "return_run_details": true,
+    },
   )
   let retry = invoke(["run", "rerun", "50938668647", "--failed", "--debug"], replies=[
     @testing.Canned::bytes(201),
@@ -117,6 +121,10 @@ async test "ready mutation uses the actual node id" {
   ])
   assert_eq(r.code, 0)
   assert_true(r.requests[0].request.url.has_suffix("/owner/other/pulls/8"))
+  assert_eq(
+    r.stderr,
+    "✓ Pull request owner/other#8 is marked as \"ready for review\"\n",
+  )
   assert_true(r.body(1) is { "variables": { "id": "node8", .. }, .. })
 }
 
@@ -203,4 +211,22 @@ async test "deleting all caches requires an explicit target and observes the emp
     ok({}),
   ])
   assert_true(r.requests[1].request.url.has_suffix("/actions/caches/77"))
+}
+
+///|
+async test "dispatch reports the run URL and a denied deletion reports its REST endpoint" {
+  let url = "https://github.com/acme/widgets/actions/runs/417"
+  let run = invoke(["workflow", "run", "ci.yml", "--ref", "main"], replies=[
+    ok({ "html_url": Json::string(url) }),
+  ])
+  assert_eq(run.code, 0, msg=run.stderr)
+  assert_eq(run.text(), url + "\n")
+  let denied = invoke(["run", "delete", "417"], replies=[
+    @testing.Canned::bytes(403, body=b"{\"message\":\"Forbidden\"}"),
+  ])
+  assert_eq(denied.code, 1)
+  assert_eq(
+    denied.stderr,
+    "HTTP 403: Forbidden (https://api.github.com/repos/acme/widgets/actions/runs/417)\n",
+  )
 }

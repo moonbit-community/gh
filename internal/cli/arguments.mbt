@@ -29,6 +29,35 @@ pub struct Arguments {
   repository : String?
   priv matches : @arg.Matches
   priv full_help : Bool
+  priv path : String
+}
+
+///|
+pub fn Arguments::validate_fields(self : Arguments) -> Unit raise {
+  guard json_fields(self.path) is Some(allowed) else { return }
+  guard self.value("json") is Some(_) else {
+    for name in ["jq", "template"] {
+      if self.value(name) is Some(_) {
+        raise UsageError(
+          "cannot use `--" + name + "` without specifying `--json`\n",
+        )
+      }
+    }
+    return
+  }
+  if self.flag("web") {
+    raise UsageError("cannot use `--web` with `--json`\n")
+  }
+  for field in self.csv("json") {
+    if !allowed.contains(field) {
+      let name = Json::string(field).stringify()
+      raise UsageError(
+        "Unknown JSON field: \{name}\nAvailable fields:\n  " +
+        allowed.join("\n  ") +
+        "\n",
+      )
+    }
+  }
 }
 
 ///|

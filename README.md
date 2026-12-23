@@ -50,10 +50,13 @@ Codespace. Use `-c NAME` to select one in a script.
 ```sh
 moonx cli/gh cs list
 moonx cli/gh cs ssh -c NAME -- pwd
-moonx cli/gh cs cp -c NAME README.md remote:/tmp/README.md
+moonx cli/gh cs cp -c NAME --expand README.md remote:/tmp/README.md
 moonx cli/gh cs logs -c NAME --follow
 moonx cli/gh cs ports forward -c NAME 8080:8080
 ```
+
+The copy example uses `--expand` for OpenSSH installations that default to SFTP.
+Use it only with trusted paths because it enables remote shell expansion.
 
 `cs jupyter` opens JupyterLab in the browser. `cs rebuild` rebuilds the
 container using cached layers unless you pass `--full`.

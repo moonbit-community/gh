@@ -125,6 +125,7 @@ async fn main {
   if !(@async.platform is Windows) {
     ignore(cli(["extension", "create", "gh-sample"], 0, Empty))
     ignore(cli(["extension", "install", "./gh-sample"], 0, Empty))
+    assert_true(cli(["extension", "list"], 0, Empty).contains("gh sample"))
     assert_eq(cli(["sample"], 0, Empty), "Hello from gh-sample\n")
     ignore(cli(["extension", "remove", "sample"], 0, Empty))
     assert_true(@fs.exists(work + "/gh-sample/gh-sample.mbtx"))

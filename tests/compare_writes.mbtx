@@ -1,0 +1,335 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async",
+  "moonbitlang/core/env",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/encoding/utf8",
+}
+----
+
+///|
+/// Opt in with a private scratch repository owned by the authenticated user.
+/// Writes are confined to this repository. The test deliberately leaves its
+/// branches and merged PRs for inspection. Delete the scratch repo afterwards.
+async fn main {
+  let wasm = @fs.realpath("_build/wasm/release/build/gh.wasm")
+  let original = @env.get_env_var("GH_REFERENCE").unwrap()
+  let repo = @env.get_env_var("GH_WRITE_REPO").unwrap_or_error(
+    Failure("set GH_WRITE_REPO to a disposable private repository"),
+  )
+  guard repo =~ re"^[a-zA-Z0-9\-]+/gh-wasm-audit-[a-zA-Z0-9\-]+$" else {
+    fail("expected OWNER/gh-wasm-audit-NAME")
+  }
+  let round = "t" + @env.now().to_string()
+  let suite = @env.get_env_var("GH_WRITE_GROUP")
+  let groups = ["issues", "pulls", "resources", "releases", "workflow"].filter(g => {
+    suite is None || suite == Some(g)
+  })
+  guard !groups.is_empty() else { fail("unknown GH_WRITE_GROUP") }
+  let work = @fs.realpath(@fs.tmpdir(prefix="gh-scratch"))
+  defer @fs.remove(work, recursive=true)
+  let env = {
+    "HOME": work,
+    "PATH": @env.get_env_var("PATH").unwrap(),
+    "GH_CONFIG_DIR": work + "/cfg",
+    "GH_CACHE_DIR": work + "/cache",
+    "GH_REPO": repo,
+    "GH_TOKEN": @env.get_env_var("GH_TOKEN").unwrap(),
+    "GH_PROMPT_DISABLED": "1",
+    "GH_NO_UPDATE_NOTIFIER": "1",
+  }
+  async fn run(refcli : Bool, args : Array[String]) -> (Int32, String, String) {
+    let r = @process.run(
+      if refcli {
+        original
+      } else {
+        "moonrun"
+      },
+      if refcli {
+        args
+      } else {
+        [wasm, "--", ..args]
+      },
+      cwd=work,
+      inherit_env=false,
+      extra_env=env,
+      stdin=Empty,
+      stdout=Collect,
+      stderr=Collect,
+      accepted_exit_code=_ => true,
+    )
+    (r.exit_code, r.stdout_text(), r.stderr_text())
+  }
+  async fn send(path : String, query : String, opts : Array[String]) -> String {
+    let argv = ["api", "repos/" + repo + path, "--jq", query, ..opts]
+    let mut r = run(true, argv)
+    for i = 0
+        i < 3 &&
+       opts.is_empty() &&
+       r.0 != 0 &&
+       (r.2.contains("HTTP 50") || r.2.contains("timeout"))
+        i = i + 1 {
+      @async.sleep(1500)
+      r = run(true, argv)
+    }
+    guard r.0 == 0 else { fail("check " + path + " " + r.2) }
+    r.1.trim().to_owned()
+  }
+  async fn api(path : String, query : String) -> String {
+    send(path, query, [])
+  }
+  let (account_status, account, _) = run(true, ["api", "user", "--jq", ".login"])
+  assert_eq(account_status, 0)
+  guard repo.has_prefix(account.trim().to_owned() + "/") &&
+    api("", ".full_name, .private, .default_branch") == repo + "\ntrue\nmain" else {
+    fail(
+      "expected a private test repo owned by the signed-in user with a main branch",
+    )
+  }
+  let version = run(true, ["--version"])
+  guard version.1.has_prefix("gh version 2.102.0 ") else {
+    fail("expected gh 2.102.0")
+  }
+  if groups.contains("workflow") {
+    let workflow =
+      #|name: Audit
+      #|on: workflow_dispatch
+      #|permissions: {}
+      #|jobs:
+      #|  dry:
+      #|    if: ${{ false }}
+      #|    runs-on: ubuntu-latest
+      #|    steps:
+      #|      - run: echo test
+    let expected = @base64.encode(@utf8.encode(workflow + "\n"))
+    let endpoint = "/contents/.github/workflows/audit.yml"
+    if api("/actions/workflows", ".total_count") == "0" {
+      ignore(
+        send(endpoint, ".commit.sha", [
+          "-X",
+          "PUT",
+          "-f",
+          "message=Dispatch-test",
+          "-f",
+          "content=" + expected,
+        ]),
+      )
+    }
+    assert_eq(api(endpoint, ".content").replace_all(old="\n", new=""), expected)
+  }
+  let mut diffs = 0
+  let mut checks = 0
+  let observations = Map([])
+  for group in groups {
+    for upstream in [true, false] {
+      let id = round + (if upstream { "g" } else { "m" })
+      let key = "CLI_" + id.to_upper()
+      let label = "audit-" + id
+      let branch = "work-" + id
+      let tag = "v0.0.0-" + id
+      let mut number = ""
+      let normalize = fn(s : String) {
+        let value = s
+          .replace_all(old=label, new="audit-x")
+          .replace_all(old=branch, new="work-x")
+          .replace_all(old=tag, new="testtag")
+          .replace_all(old=key, new="KEY")
+        if number == "" {
+          value
+        } else {
+          value
+          .replace_all(old="/" + number + "\n", new="/N\n")
+          .replace_all(old="/" + number + "#", new="/N#")
+          .replace_all(old="#" + number + " ", new="#N ")
+        }
+      }
+      async fn step(line : String) -> String {
+        let args = line.split(" ").map(v => v.to_owned()).collect()
+        let (code, stdout, stderr) = run(upstream, args)
+        let record = normalize(
+          if number.is_empty() {
+            line
+          } else {
+            (line + " ")
+            .replace_all(old=" " + number + " ", new=" N ")
+            .trim()
+            .to_owned()
+          },
+        )
+        if code == 0 &&
+          (
+            args is ["issue" | "pr", "create", ..] ||
+            args is ["workflow", "run", ..]
+          ) {
+          number = stdout.trim().split("/").last().unwrap().to_owned()
+          guard number =~ re"^[0-9]+$" else {
+            fail("expected a created resource URL")
+          }
+        }
+        let text = stdout
+          .before("#issuecomment-")
+          .map(s => s.to_owned() + "#comment")
+          .unwrap_or(stdout)
+        let result = (code, normalize(text), normalize(stderr))
+        let which = if upstream { "gh" } else { "mb" }
+        guard code == 0 else { fail(which + " " + line + ": " + stderr) }
+        if upstream {
+          observations[record] = result
+        } else {
+          checks += 1
+          if observations.get(record) != Some(result) {
+            diffs += 1
+            println("DIFF " + record)
+          }
+        }
+        stdout.trim().to_owned()
+      }
+      async fn confirm(path : String, query : String, want : String) -> Unit {
+        let actual = api(path, query)
+        assert_eq(actual, want, msg=path)
+      }
+      if group == "resources" {
+        ignore(
+          step(
+            "label create " + label + " --color 123abc --description initial",
+          ),
+        )
+        ignore(
+          step("label edit " + label + " --color 112233 --description revised"),
+        )
+        confirm("/labels/" + label, ".description + .color", "revised112233")
+        ignore(step("label delete " + label + " --yes"))
+        ignore(step("variable set " + key + " --body initial"))
+        ignore(step("variable set " + key + " --body revised"))
+        ignore(step("variable get " + key))
+        confirm("/actions/variables/" + key, ".value", "revised")
+        ignore(step("variable delete " + key))
+        ignore(step("secret set " + key + " --body dummy-noncredential"))
+        confirm("/actions/secrets/" + key, ".name", key)
+        ignore(step("secret delete " + key))
+        confirm("/actions/secrets", ".total_count", "0")
+        confirm("/actions/variables", ".total_count", "0")
+        ignore(step("repo edit " + repo + " --description " + label))
+        confirm("", ".description", label)
+      }
+      if group == "issues" || group == "pulls" {
+        let pull = group == "pulls"
+        let noun = if pull { "pr" } else { "issue" }
+        if pull {
+          let head = api("/git/ref/heads/main", ".object.sha")
+          ignore(
+            send("/git/refs", ".ref", [
+              "-f",
+              "ref=refs/heads/" + branch,
+              "-f",
+              "sha=" + head,
+            ]),
+          )
+          ignore(
+            send("/contents/" + branch + ".txt", ".commit.sha", [
+              "-X",
+              "PUT",
+              "-f",
+              "message=Fixture",
+              "-f",
+              "content=dGVzdAo=",
+              "-f",
+              "branch=" + branch,
+            ]),
+          )
+        }
+        let url = step(
+          noun +
+          " create -t Example -b Body" +
+          (if pull {
+            " --base main --head " + branch + " --draft"
+          } else {
+            " --label bug"
+          }),
+        )
+        assert_true(url.has_prefix("https://github.com/" + repo + "/"))
+        let path = "/issues/" + number
+        let arg = " " + number
+        ignore(step(noun + " edit" + arg + " -t Edited -b Changed"))
+        confirm(path, ".title + .body", "EditedChanged")
+        ignore(step(noun + " comment" + arg + " -b Comment"))
+        confirm(path + "/comments", ".[0].body", "Comment")
+        if pull {
+          ignore(step("pr ready" + arg))
+          confirm("/pulls/" + number, ".draft", "false")
+          ignore(step("pr review" + arg + " --comment -b Reviewed"))
+        } else {
+          ignore(step("issue pin" + arg))
+          ignore(step("issue unpin" + arg))
+        }
+        ignore(step(noun + " lock" + arg))
+        confirm(path, ".locked", "true")
+        ignore(step(noun + " unlock" + arg))
+        confirm(path, ".locked", "false")
+        ignore(
+          step(
+            noun + " close" + arg + (if pull { "" } else { " -r completed" }),
+          ),
+        )
+        confirm(path, ".state", "closed")
+        ignore(step(noun + " reopen" + arg))
+        confirm(path, ".state", "open")
+        if pull {
+          ignore(step("pr merge" + arg + " --squash"))
+          confirm("/pulls/" + number, ".merged", "true")
+        } else {
+          ignore(step("issue delete" + arg + " --yes"))
+        }
+      }
+      if group == "releases" {
+        @fs.write_text(work + "/asset.txt", "asset\n")
+        ignore(
+          step(
+            "release create " +
+            tag +
+            " --title First --notes Initial --target main",
+          ),
+        )
+        ignore(step("release edit " + tag + " --title Edited --notes Revised"))
+        ignore(step("release upload " + tag + " asset.txt"))
+        confirm(
+          "/releases/tags/" + tag,
+          ".name + .body + .assets[0].name",
+          "EditedRevisedasset.txt",
+        )
+        @fs.remove(work + "/asset.txt")
+        ignore(
+          step("release download " + tag + " --pattern asset.txt --clobber"),
+        )
+        guard @fs.exists(work + "/asset.txt") &&
+          @fs.read_text(work + "/asset.txt") == "asset\n" else {
+          fail("download mismatch")
+        }
+        ignore(step("release delete-asset " + tag + " asset.txt --yes"))
+        confirm("/releases/tags/" + tag, ".assets | length", "0")
+        ignore(step("release delete " + tag + " --yes --cleanup-tag"))
+      }
+      if group == "workflow" {
+        let path = "/actions/workflows/audit.yml"
+        ignore(step("workflow disable audit.yml"))
+        confirm(path, ".state", "disabled_manually")
+        ignore(step("workflow enable audit.yml"))
+        confirm(path, ".state", "active")
+        ignore(step("workflow run audit.yml --ref main"))
+        @async.sleep(5000)
+        let runid = api(path + "/runs", ".workflow_runs[0].id")
+        assert_eq(number, runid)
+        // GitHub can report a completed run before accepting deletion.
+        @async.sleep(65000)
+        guard runid =~ re"^[0-9]+$" else { fail("expected a numeric run id") }
+        ignore(step("run delete " + runid))
+        confirm(path + "/runs", ".total_count", "0")
+      }
+    }
+    println(group + " compared")
+  }
+  println("\{checks} comparisons, \{diffs} discrepancies")
+  assert_eq(diffs, 0)
+}

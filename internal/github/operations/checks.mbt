@@ -1,11 +1,5 @@
 ///|
-pub async fn ready(
-  client : @github.Client,
-  repo : @github.Repository,
-  number : Int32,
-  undo~ : Bool,
-) -> Unit {
-  let pull = Pull.view(client, repo, number)
+pub async fn ready(client : @github.Client, pull : Json, undo~ : Bool) -> Unit {
   guard pull is { "node_id": String(id), .. } else {
     raise Failure("missing pull request node ID")
   }

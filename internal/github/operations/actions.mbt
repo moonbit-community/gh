@@ -66,19 +66,22 @@ pub async fn dispatch_workflow(
   id : String,
   ref_name : String,
   inputs : Json,
-) -> Unit {
+) -> String? {
   guard inputs is Object(_) && !ref_name.is_empty() else {
     raise Failure("expected workflow inputs and a ref")
   }
   let endpoint = "\{actions_path(repo)}/workflows/\{id}/dispatches"
-  ignore(
-    client.request(
-      @http.Request::post(endpoint).body_json({
-        "ref": Json::string(ref_name),
-        "inputs": inputs,
-      }),
-    ),
+  let body = { "ref": Json::string(ref_name), "inputs": inputs }
+  if @github.public_host(client.host) {
+    body["return_run_details"] = true
+  }
+  let response = client.request(
+    @http.Request::post(endpoint).body_json(Json::object(body)),
   )
+  match response {
+    { "html_url": String(url), .. } if !url.is_empty() => Some(url)
+    _ => None
+  }
 }
 
 ///|
@@ -90,15 +93,14 @@ pub(all) enum RunAction {
 }
 
 ///|
-pub async fn RunAction::execute(
+pub fn RunAction::request(
   self : RunAction,
-  client : @github.Client,
   repo : @github.Repository,
   id : String,
-) -> Unit {
+) -> @http.Request {
   let resource = if self is RerunJob(..) { "jobs" } else { "runs" }
   let endpoint = "\{actions_path(repo)}/\{resource}/\{id}"
-  let request = match self {
+  match self {
     Cancel(force~) =>
       @http.Request::post(
         endpoint + (if force { "/force-cancel" } else { "/cancel" }),
@@ -118,5 +120,4 @@ pub async fn RunAction::execute(
     }
     Delete => @http.Request::delete(endpoint)
   }
-  ignore(client.request(request))
 }
