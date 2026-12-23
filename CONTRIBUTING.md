@@ -87,7 +87,12 @@ dependency licenses, device login without a client ID and offline trust
 metadata failures. These outputs depend on the implementation or transport.
 The client also identifies its own build and telemetry policy.
 
-The macOS CI job verifies the archive checksum and regenerates the catalog
+Pushes and pull requests run the Wasm checks on Linux x64, Linux ARM64 and
+Windows. Running CI manually from the Actions tab also includes macOS 26.
+For local macOS acceptance, use the commands above with the official macOS
+binary for your architecture.
+
+The Linux x64 job verifies the archive checksum and regenerates the catalog
 before comparing it with the committed files. When upgrading, change the
 version and checksum together, then run the following with the new binary.
 

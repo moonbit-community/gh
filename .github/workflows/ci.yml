@@ -12,7 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-26, windows-2025]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[{"os":"macos-26"}]' || '[]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -34,15 +35,15 @@ jobs:
       - run: moon build --release --deny-warn --target wasm .
       - run: moonx tests/wasm_contract.mbtx
       - name: Compare against pinned GitHub CLI
-        if: matrix.os == 'macos-26'
+        if: matrix.os == 'ubuntu-24.04'
         env:
-          GH_REFERENCE: ${{ runner.temp }}/gh_2.102.0_macOS_arm64/bin/gh
+          GH_REFERENCE: ${{ runner.temp }}/gh_2.102.0_linux_amd64/bin/gh
         run: |
           cd "$RUNNER_TEMP"
-          archive=gh_2.102.0_macOS_arm64.zip
+          archive=gh_2.102.0_linux_amd64.tar.gz
           curl --fail --silent --show-error --location --retry 3 -O "https://github.com/cli/cli/releases/download/v2.102.0/$archive"
-          echo "da922c20d1792e5b2cbf375593d7a658acf034c12c84e007e71c76ef959c337e  $archive" | shasum -a 256 --check
-          unzip -q "$archive" gh_2.102.0_macOS_arm64/bin/gh
+          echo "bb766f710eef8ede859c18578c72c327597cd4c8a85b06001b1f3843c6019386  $archive" | sha256sum --check
+          tar -xzf "$archive" gh_2.102.0_linux_amd64/bin/gh
           cd "$GITHUB_WORKSPACE"
           moonx tests/upstream.mbtx --generate
           moon fmt internal/cli
