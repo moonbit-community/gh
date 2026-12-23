@@ -29,18 +29,8 @@ pub async fn write(path : String, bytes : Bytes, clobber : Bool) -> Unit {
 }
 
 ///|
-fn config_dir() -> String? {
-  match
-    (@env.get_env_var("GH_CONFIG_DIR"), @env.get_env_var("XDG_CONFIG_HOME")) {
-    (Some(dir), _) if !dir.is_empty() => Some(dir)
-    (_, Some(dir)) if !dir.is_empty() => Some(dir + "/gh")
-    _ => @env.get_env_var("HOME").map(home => home + "/.config/gh")
-  }
-}
-
-///|
 pub async fn read_config(name : String) -> String? {
-  guard config_dir() is Some(dir) else { return None }
+  guard @host.config_dir(@env.get_env_var) is Some(dir) else { return None }
   let path = dir + "/" + name
   if !@fs.exists(path) {
     return None
@@ -50,7 +40,9 @@ pub async fn read_config(name : String) -> String? {
 
 ///|
 pub async fn write_config(name : String, text : String) -> Unit {
-  guard config_dir() is Some(dir) else { raise Failure("set GH_CONFIG_DIR") }
+  guard @host.config_dir(@env.get_env_var) is Some(dir) else {
+    raise Failure("set GH_CONFIG_DIR")
+  }
   @fs.mkdir(dir, recursive=true, permission=0o700, allow_existing=true)
   replace_file(dir + "/" + name, @utf8.encode(text))
 }
@@ -104,12 +96,12 @@ pub async fn read_line() -> String? {
 }
 
 ///|
-/// Build the entire directory on the destination filesystem. An interrupted
-/// download should never leave a half-written SKILL.md in an agent's path.
+/// Stage the entire skill or extension on the destination filesystem.
 pub async fn install(
   dest : String,
   files : Map[String, Bytes],
   replace : Bool,
+  kind : @host.InstallKind,
 ) -> Unit {
   let suffix = @base64.encode(
     @env.rand(12).unwrap_or_error(Failure("no random source")),
@@ -120,21 +112,38 @@ pub async fn install(
   @fs.mkdir(stage, permission=0o700)
   errdefer @fs.remove(stage, recursive=true, allow_missing=true)
   for name, data in files {
-    guard name.split("/").collect() is [.. parents, file] else {
-      raise Failure("empty skill path")
+    guard name
+      .split("/")
+      .all(p => !(p is ("" | "." | "..")) && !p.contains_any(chars="\\:")) &&
+      name.split("/").collect() is [.. parents, file] else {
+      raise Failure("invalid install path")
     }
     let mut dir = stage
     for parent in parents {
       dir = dir + "/" + parent.to_owned()
       create_directory(dir)
     }
-    @fs.write_binary(dir + "/" + file.to_owned(), data, create_mode=CreateNew)
+    let executable = kind is Extension(bin, ..) && name == bin
+    @fs.write_binary(
+      dir + "/" + file.to_owned(),
+      data,
+      permission=if executable { 0o755 } else { 0o644 },
+      create_mode=CreateNew,
+    )
+  }
+  if kind is Extension(bin, sign=true) {
+    @host_process.sign_extension(stage + "/" + bin)
   }
   if @fs.exists(dest) {
     guard replace &&
       @fs.kind(dest, follow_symlink=false) is Directory &&
       !@fs.exists(dest + "/.git") &&
-      @fs.kind(dest + "/SKILL.md", follow_symlink=false) is Regular else {
+      (match kind {
+        Skill => @fs.kind(dest + "/SKILL.md", follow_symlink=false) is Regular
+        Extension(bin, ..) =>
+          @fs.kind(dest + "/manifest.yml", follow_symlink=false) is Regular &&
+          @fs.kind(dest + "/" + bin, follow_symlink=false) is Regular
+      }) else {
       raise Failure("refusing to replace " + dest)
     }
     @fs.rename(dest, old, replace=false)
@@ -165,7 +174,19 @@ pub async fn terminal(fd : Int32) -> Bool {
         defer file.close()
         file.kind() is Console
       }
-      Linux => @fs.kind("/proc/self/fd/\{fd}") is (Console | CharDevice)
+      Linux => {
+        let path = "/proc/self/fd/\{fd}"
+        match @fs.kind(path) {
+          Console => true
+          CharDevice => {
+            let device = @fs.realpath(path)
+            device.has_prefix("/dev/pts/") ||
+            device.has_prefix("/dev/tty") ||
+            device == "/dev/console"
+          }
+          _ => false
+        }
+      }
       _ => @env.get_env_var("WT_SESSION") is Some(_)
     }
   } catch {

@@ -152,10 +152,6 @@ fn Arguments::outcome(self : Arguments) -> Outcome {
           )
         }
       }
-    (Auth, "refresh") if self.value("hostname") is None =>
-      return usage_error(
-        "--hostname required when not running interactively", "auth refresh", refresh_options,
-      )
     (Release, "download") => {
       let error = if self.value("tag") is None &&
         self.value("pattern") is None &&
@@ -199,4 +195,21 @@ fn Arguments::outcome(self : Arguments) -> Outcome {
     _ => ()
   }
   Execute(self)
+}
+
+///|
+pub fn Arguments::validate_auth(
+  self : Arguments,
+  interactive~ : Bool,
+) -> Unit raise {
+  if interactive ||
+    self.action != "refresh" ||
+    self.value("hostname") is Some(_) {
+    return
+  }
+  raise UsageError(
+    usage_text(
+      "--hostname required when not running interactively", "auth refresh", refresh_options,
+    ),
+  )
 }

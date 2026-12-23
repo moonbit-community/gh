@@ -260,22 +260,25 @@ async test "attestation downloads bind to the artifact digest and reject malform
     result.text(),
     "Wrote attestations to file \{bundle}.\nAny previous content has been overwritten\n\nThe trusted metadata is now available at \{bundle}\n",
   )
+  files["roots"] = @utf8.encode(
+    @json.parse(@sigstore.github_trusted_root_json()).stringify(),
+  )
   let invalid = invoke(
     [
       "attestation", "verify", "artifact", "-R", "acme/widgets", "--bundle", bundle,
+      "--custom-trusted-root", "roots",
     ],
     files~,
     env={},
   )
   assert_eq(invalid.code, 1)
   assert_true(invalid.stderr.contains("no verified attestation"))
-  let roots = invoke(["attestation", "trusted-root"], env={})
-  assert_eq(roots.code, 0, msg=roots.stderr)
-  let lines = roots.text().trim().split("\n").collect()
-  assert_eq(lines.length(), 2)
-  for line in lines {
-    assert_true(@json.parse(line.to_owned()) is { "mediaType": String(_), .. })
-  }
+  assert_true(invalid.requests.is_empty())
+  let roots = invoke(["attestation", "trusted-root"], replies=[ok({})])
+  assert_eq(roots.code, 1)
+  assert_true(roots.stderr.contains("root digest mismatch"))
+  assert_true(roots.text().is_empty())
+  assert_false(roots.requests[0].request.headers.contains("Authorization"))
 }
 
 ///|
@@ -488,4 +491,23 @@ async test "JSON field validation precedes data access, but follows the authenti
   )
   assert_eq(filtered.code, 0, msg=filtered.stderr)
   assert_eq(filtered.text(), "Title\n")
+}
+
+///|
+async test "download accepts escaped file URLs and SHA-512 without writing an empty bundle" {
+  let path = if @async.platform is Windows { "a b" } else { "/a b" }
+  let files = Map([(path, b"abc")])
+  let result = invoke(
+    argv("attestation download file:///a%20b -R acme/widgets -d sha512"),
+    files~,
+    replies=[ok({ "attestations": [] })],
+  )
+  assert_eq(result.code, 0, msg=result.stderr)
+  assert_true(
+    result.requests[0].request.url.contains(
+      "/attestations/sha512:ddaf35a193617abacc417349ae204131",
+    ),
+  )
+  assert_eq(result.text(), "No attestations found for file:///a%20b\n")
+  assert_eq(files.length(), 1)
 }

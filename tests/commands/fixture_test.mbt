@@ -32,6 +32,11 @@ async fn invoke(
   tunnel? : @relay.Tunnel,
   configured~ : String = "",
   terminal~ : Bool = false,
+  target~ : String = "linux-amd64",
+  on_menu? : async (String, Array[String]) -> @host.Selection,
+  on_secret? : async (String) -> String?,
+  installs? : Array[@host.InstallKind],
+  on_edit? : async (String, String) -> String,
   on_open? : async (String) -> Unit,
   on_error? : async (String) -> Unit,
   on_execute? : async (String, Array[String]) -> Int32,
@@ -48,6 +53,11 @@ async fn invoke(
   }
   let out = @buffer.Buffer()
   let mut unread = !input.is_empty()
+  let lines = (@utf8.decode(input) catch { _ => "" }).split("\n").collect()
+  if lines.last() == Some("") {
+    ignore(lines.pop())
+  }
+  let answers = lines.iter()
   let err = StringBuilder()
   let app : @application.Application = {
     backend,
@@ -108,19 +118,21 @@ async fn invoke(
           fail("missing file")
         }
       },
+      menu: on_menu.unwrap_or((_, _) => Unavailable),
+      read_secret: on_secret.unwrap_or(_ => fail("unexpected secret prompt")),
       read_line: () => {
-        if input.is_empty() {
-          None
-        } else {
-          Some(@utf8.decode(input))
-        }
+        answers.next().map(line => line.trim_end(chars="\r").to_owned())
       },
       execute: (bin, args) => {
         guard programs is Some(calls) else { fail("unexpected program") }
         calls.push([bin, ..args])
         0
       },
-      install: (dir, items, force) => {
+      extension_target: () => target,
+      install: (dir, items, force, kind) => {
+        if installs is Some(calls) {
+          calls.push(kind)
+        }
         guard files is Some(store) else { fail("unexpected install") }
         for key, data in items {
           if !force && store.contains(dir + "/" + key) {
@@ -145,12 +157,28 @@ async fn invoke(
         }
         entries.iter().collect()
       },
-      remove: _ => fail("unexpected removal"),
+      remove: path => {
+        guard files is Some(store) else { fail("unexpected removal") }
+        for key in store.keys().collect() {
+          if key == path || key.has_prefix(path + "/") {
+            store.remove(key)
+          }
+        }
+      },
       link: (_, _) => fail("unexpected link"),
       shell: (_, _) => fail("unexpected shell"),
       clipboard: _ => fail("unexpected clipboard"),
-      edit: (_, _) => fail("unexpected editor"),
-      exists: path => files is Some(output) && output.contains(path),
+      edit: (command, body) => {
+        guard on_edit is Some(f) else { fail("unexpected editor") }
+        f(command, body)
+      },
+      exists: path => {
+        files is Some(output) &&
+        (
+          output.contains(path) ||
+          output.keys().any(key => key.has_prefix(path + "/"))
+        )
+      },
       git: args => {
         if git is Some(calls) {
           calls.push(args)

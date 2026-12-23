@@ -21,14 +21,18 @@ pub async fn Client::download(
     guard reply.headers.get("Location") is Some(location) else {
       raise Failure("missing download URL")
     }
-    reply = self.public_download(location)
+    reply = self.public_download(location, binary~)
   }
   self.check(reply)
   reply.bytes
 }
 
 ///|
-pub async fn Client::public_download(self : Client, location : String) -> Reply {
+pub async fn Client::public_download(
+  self : Client,
+  location : String,
+  binary~ : Bool = false,
+) -> Reply {
   let target = @http.Url::parse(location) catch {
     _ => raise Failure("invalid download URL")
   }
@@ -44,7 +48,15 @@ pub async fn Client::public_download(self : Client, location : String) -> Reply 
     ) else {
     raise Failure("refusing unexpected download host")
   }
-  self.exchange(@http.Request::get(location), authenticated=false)
+  let request = @http.Request::get(location)
+  self.exchange(
+    if binary {
+      request.header("Accept", "application/octet-stream")
+    } else {
+      request
+    },
+    authenticated=false,
+  )
 }
 
 ///|
@@ -104,4 +116,24 @@ pub async fn Client::attach(
     raise Failure("invalid attachment URL")
   }
   url
+}
+
+///|
+/// Metadata mirrors are independent from the GitHub API. Never authenticate
+/// or follow redirects, including on a mirror supplied with --tuf-url.
+pub async fn Client::metadata(self : Client, url : String) -> Reply {
+  let target = @http.Url::parse(url)
+  guard target.scheme == Some("https") &&
+    target.host is Some(_) &&
+    target.userinfo is None &&
+    target.query is None &&
+    target.fragment is None &&
+    !url.contains_any(chars="\\\r\n\t ") else {
+    raise Failure("expected an HTTPS TUF mirror URL")
+  }
+  self.exchange(
+    @http.Request::get(url).header("Accept", "application/json"),
+    authenticated=false,
+    max=1024 * 1024,
+  )
 }

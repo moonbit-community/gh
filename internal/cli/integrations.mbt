@@ -63,7 +63,7 @@ fn attestation_command(name : String) -> @arg.Command {
       ),
       @arg.Command(
         "trusted-root",
-        about="Output the bundled Sigstore trusted roots",
+        about="Output trusted_root.jsonl contents, likely for offline verification",
         options=[
           hostname,
           @arg.OptionArg("tuf-root"),
@@ -94,7 +94,7 @@ fn attestation_command(name : String) -> @arg.Command {
           @arg.OptionArg("source-ref"),
         ],
         flags=[
-          @arg.FlagArg("bundle-from-oci", conflicts_with=["bundle"]),
+          @arg.FlagArg("bundle-from-oci"),
           @arg.FlagArg("deny-self-hosted-runners"),
           @arg.FlagArg("no-public-good"),
         ],

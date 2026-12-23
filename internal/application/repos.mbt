@@ -90,22 +90,7 @@ async fn Context::repos(self : Context, action : String) -> Unit {
       self.show(data, _ => "")
       return
     }
-    let req = @http.Request::get("repos/\{repo.slug()}/readme").header(
-      "Accept", "application/vnd.github.raw+json",
-    )
-    let res = self.client.send(
-      if branch is Some(ref_name) {
-        req.query("ref", ref_name)
-      } else {
-        req
-      },
-    )
-    let readme = if res.status == 404 {
-      ""
-    } else {
-      self.client.check(res)
-      @utf8.decode(res.bytes)
-    }
+    let readme = self.repository_readme(repo, branch)
     self.show(data, fn(item) {
       "name:\t\{@ops.text(item,"nameWithOwner")}\ndescription:\t\{@ops.text(item,"description")}\n--\n\{readme}"
     })
@@ -137,5 +122,29 @@ async fn Context::repos(self : Context, action : String) -> Unit {
         @ops.text(row, "updatedAt"),
       ])
     })
+  }
+}
+
+///|
+async fn Context::repository_readme(
+  self : Context,
+  repo : @github.Repository,
+  branch : String?,
+) -> String {
+  let req = @http.Request::get("repos/\{repo.slug()}/readme").header(
+    "Accept", "application/vnd.github.raw+json",
+  )
+  let res = self.client.send(
+    if branch is Some(ref_name) {
+      req.query("ref", ref_name)
+    } else {
+      req
+    },
+  )
+  if res.status == 404 {
+    ""
+  } else {
+    self.client.check(res)
+    @utf8.decode(res.bytes)
   }
 }

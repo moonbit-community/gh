@@ -20,12 +20,21 @@ fn release_candidate(bundle : Json, tag : String) -> String? raise {
 }
 
 ///|
+pub struct VerifiedRelease {
+  bundle : Json
+  result : @sigstore.VerifiedBundle
+  reference : String
+  subjects : Array[Json]
+}
+
+///|
 pub async fn verify_release(
   client : @github.Client,
   repo : @github.Repository,
   tag : String,
-  asset : Bytes?,
-) -> Json {
+  asset : @sigstore.ArtifactDigest?,
+  cache : @github.Cache,
+) -> VerifiedRelease {
   guard repo.host == "github.com" else {
     raise Failure("release verification requires the GitHub.com trust domain")
   }
@@ -56,7 +65,7 @@ pub async fn verify_release(
     raise Failure("no signed release attestation found for " + tag)
   }
   let digest = match asset {
-    Some(bytes) => @sigstore.ArtifactDigest::of_bytes(bytes)
+    Some(digest) => digest
     None => @sigstore.ArtifactDigest::parse(candidate)
   }
   let policy = @sigstore.Policy::github_release(
@@ -78,7 +87,9 @@ pub async fn verify_release(
     @sigstore.verify(
       signed,
       digest,
-      @sigstore.TrustedRoot::github(),
+      @sigstore.TrustedRoot::parse(
+        @trust.trusted_root(client, cache, @trust.GITHUB),
+      ),
       policy,
       now~,
     ) {
@@ -94,10 +105,7 @@ pub async fn verify_release(
     subjects.any(s => field(field(s, "digest"), algorithm) == Json::string(sha)) else {
     raise Failure("release tag digest does not match signed statement")
   }
-  {
-    "attestation": { "bundle": bundle, "bundle_url": "", "initiator": "" },
-    "verificationResult": { "statement": payload },
-  }
+  { bundle, result: verified, reference: algorithm + ":" + sha, subjects, }
 }
 
 ///|

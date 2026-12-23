@@ -12,9 +12,13 @@ pub async fn create_directory(String) -> Unit
 
 pub async fn entries(String) -> Array[(String, @host.Entry)]
 
-pub async fn install(String, Map[String, Bytes], Bool) -> Unit
+pub async fn extension_target() -> String
+
+pub async fn install(String, Map[String, Bytes], Bool, @host.InstallKind) -> Unit
 
 pub async fn link(String, String) -> Unit
+
+pub async fn menu(String, Array[String]) -> @host.Selection
 
 pub async fn read(String) -> Bytes
 
@@ -23,6 +27,8 @@ pub async fn read_cache(String) -> String?
 pub async fn read_config(String) -> String?
 
 pub async fn read_line() -> String?
+
+pub async fn read_secret(String) -> String?
 
 pub async fn terminal(Int32) -> Bool
 

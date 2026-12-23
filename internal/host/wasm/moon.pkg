@@ -1,8 +1,11 @@
 import {
   "cli/gh/internal/host",
+  "cli/gh/internal/host/process" @host_process,
+  "moonbit-community/tty",
   "moonbitlang/core/encoding/base64",
   "moonbitlang/core/env",
   "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/types",
   "moonbitlang/core/async",
   "moonbitlang/core/async/stdio",
   "moonbitlang/core/encoding/utf8",

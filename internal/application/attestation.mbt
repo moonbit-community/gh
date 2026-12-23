@@ -3,29 +3,64 @@ async fn Context::attestations(self : Context, action : String) -> Unit {
   let args = self.args
   let io = self.app.io
   if action == "trusted-root" {
-    guard args.value("tuf-url") is None && args.value("tuf-root") is None else {
-      raise Failure("custom TUF repositories are unavailable in this build")
+    let mirrors = if args.value("tuf-url") is Some(url) &&
+      args.value("tuf-root") is Some(file) {
+      [(url.trim_end(chars="/").to_owned(), Some((io.read)(file)))]
+    } else {
+      [(@trust.PUBLIC, None), (@trust.GITHUB, None)]
     }
-    for
-      root in [
-        @sigstore.public_good_trusted_root_json(),
-        @sigstore.github_trusted_root_json(),
-      ] {
-      ignore(@sigstore.TrustedRoot::parse(root))
-      if !args.flag("verify-only") {
-        io.print(@json.parse(root).stringify() + "\n")
+    for (url, anchor) in mirrors {
+      let raw = @trust.trusted_root(
+        self.client,
+        self.app.cache,
+        url,
+        anchor?,
+        refresh=true,
+      )
+      if args.flag("verify-only") {
+        io.print("Local TUF repository for \{url} updated and verified\n")
+      } else {
+        io.print(@json.parse(raw).stringify() + "\n")
       }
     }
     return
   }
-  guard args.value("digest-alg").unwrap_or("sha256") == "sha256" else {
-    raise Failure("the Sigstore verifier requires SHA-256")
+  let algorithm = args.value("digest-alg").unwrap_or("sha256")
+  guard algorithm is ("sha256" | "sha512") else {
+    raise Diagnostic(
+      "invalid argument " +
+      Json::string(algorithm).stringify() +
+      " for \"-d, --digest-alg\" flag: valid values are {sha256|sha512}",
+    )
+  }
+  if action == "verify" && args.value("limit") is Some(value) {
+    let limit = @string.parse_int(value)
+    guard limit >= 1 && limit <= 1000 else {
+      raise Diagnostic("limit \{limit} not allowed, must be between 1 and 1000")
+    }
+  }
+  let signers = [
+    "cert-identity", "cert-identity-regex", "signer-repo", "signer-workflow",
+  ].filter(key => args.value(key) is Some(_))
+  guard signers.length() <= 1 else {
+    raise Diagnostic(
+      "if any flags in the group [cert-identity cert-identity-regex signer-repo signer-workflow] are set none of the others can be; [" +
+      signers.join(" ") +
+      "] were all set",
+    )
   }
   let file = args.required("file")
-  guard !file.has_prefix("oci://") && !args.flag("bundle-from-oci") else {
-    raise Failure("OCI registry attestations require a registry client")
+  let from_registry = args.flag("bundle-from-oci")
+  if from_registry && !file.has_prefix("oci://") {
+    raise Diagnostic(
+      "bundle-from-oci flag can only be used with OCI artifact paths",
+    )
   }
-  let digest = @sigstore.ArtifactDigest::of_bytes((io.read)(file))
+  if from_registry && args.value("bundle") is Some(_) {
+    raise Diagnostic(
+      "bundle-from-oci flag cannot be used with bundle-path flag",
+    )
+  }
   guard args.value("owner") is None || args.value("repo") is None else {
     raise Failure("specify only one of --owner or --repo")
   }
@@ -40,6 +75,36 @@ async fn Context::attestations(self : Context, action : String) -> Unit {
   } else {
     raise Failure("specify --owner or --repo")
   }
+  let (digest, evidence, location) = if file.strip_prefix("oci://")
+    is Some(image) {
+    let (digest, evidence) = self.client.oci_artifact(
+      image.to_owned(),
+      bundles=from_registry,
+      credentials=host => self.app.registry_auth(host),
+    )
+    (digest.to_string(), evidence, file)
+  } else {
+    let path = if file.has_prefix("file://") {
+      let path = @http.percent_decode(@http.Url::parse(file).path)
+      if @async.platform is Windows {
+        path.trim_start(chars="/").to_owned().replace_all(old="/", new="\\")
+      } else {
+        path
+      }
+    } else {
+      file
+    }
+    if algorithm == "sha512" && action == "verify" {
+      raise Failure("the Sigstore verifier requires SHA-256")
+    }
+    let data = (io.read)(path)
+    let hash = if algorithm == "sha512" {
+      "sha512:" + @hex.encode(@sha2.hash(data, kind=Sha512))
+    } else {
+      @sigstore.ArtifactDigest::of_bytes(data).to_string()
+    }
+    (hash, [], "file://" + path)
+  }
   let bundles : Array[(Json, String, String)] = []
   if args.value("bundle") is Some(path) {
     let content = @utf8.decode((io.read)(path))
@@ -52,10 +117,17 @@ async fn Context::attestations(self : Context, action : String) -> Unit {
         }
       }
     }
+  } else if from_registry {
+    guard !evidence.is_empty() else {
+      raise Diagnostic(
+        "no attestations found in the OCI registry. Retry the command without the --bundle-from-oci flag to check GitHub for the attestation",
+      )
+    }
+    for bundle in evidence {
+      bundles.push((bundle, "", ""))
+    }
   } else {
-    let mut req = @http.Request::get(
-      source + "/attestations/" + digest.to_string(),
-    )
+    let mut req = @http.Request::get(source + "/attestations/" + digest)
     if args.value("predicate-type") is Some(predicate) {
       req = req.query("predicate_type", predicate)
     }
@@ -75,11 +147,12 @@ async fn Context::attestations(self : Context, action : String) -> Unit {
       )
     }
   }
+  if bundles.is_empty() && action == "download" {
+    return io.print("No attestations found for \{clean(file)}\n")
+  }
   guard !bundles.is_empty() else { raise Failure("no attestations found") }
   if action == "download" {
-    let name = digest
-      .to_string()
-      .replace_all(
+    let name = digest.replace_all(
         old=":",
         new=if @async.platform is Windows { "-" } else { ":" },
       ) +
@@ -93,11 +166,20 @@ async fn Context::attestations(self : Context, action : String) -> Unit {
   guard args.value("format") is (None | Some("json")) else {
     raise Failure("expected --format json")
   }
+  let digest = @sigstore.ArtifactDigest::parse(digest)
   let roots = []
   let logs : Map[String, String] = Map([])
   fn add_root(raw : StringView) -> Unit raise {
     roots.push(@sigstore.TrustedRoot::parse(raw))
-    if @json.parse(raw) is { "tlogs": Array(items), .. } {
+    let root = @json.parse(raw)
+    if args.flag("no-public-good") &&
+      args.value("custom-trusted-root") is Some(_) &&
+      contains_public_good(root) {
+      raise Diagnostic(
+        "error creating Sigstore verifier: error creating custom verifiers: detected public good instance but requested verification without public good instance",
+      )
+    }
+    if root is { "tlogs": Array(items), .. } {
       for item in items {
         if item
           is {
@@ -117,35 +199,55 @@ async fn Context::attestations(self : Context, action : String) -> Unit {
       }
     }
   } else {
-    add_root(@sigstore.github_trusted_root_json())
+    add_root(@trust.trusted_root(self.client, self.app.cache, @trust.GITHUB))
     if !args.flag("no-public-good") {
-      add_root(@sigstore.public_good_trusted_root_json())
+      add_root(@trust.trusted_root(self.client, self.app.cache, @trust.PUBLIC))
     }
   }
   guard !roots.is_empty() else { raise Failure("empty trusted root") }
   let trust = @sigstore.TrustedRoot::combine(roots)
-  let signers = [
-    "cert-identity", "cert-identity-regex", "signer-repo", "signer-workflow",
-  ].filter(key => args.value(key) is Some(_))
-  guard signers.length() <= 1 else {
-    raise Diagnostic(
-      "if any flags in the group [cert-identity cert-identity-regex signer-repo signer-workflow] are set none of the others can be; [" +
-      signers.join(" ") +
-      "] were all set",
-    )
-  }
   let verified = []
   let predicate = args
     .value("predicate-type")
     .unwrap_or("https://slsa.dev/provenance/v1")
+  let report = args.value("format") is None && (io.terminal)(2)
+  let details = StringBuilder()
+  if report {
+    let n = bundles.length()
+    let loaded = if args.value("bundle") is Some(path) {
+      "\{n} attestations from " + clean(path)
+    } else {
+      (if n == 1 { "1 attestation" } else { "\{n} attestations" }) +
+      (if from_registry { " from OCI registry" } else { " from GitHub API" })
+    }
+    (io.stderr)(
+      "Loaded digest \{digest} for \{clean(location)}\nLoaded \{loaded}\n" +
+      policy_report(args, source, predicate),
+    )
+  }
   let mut mismatched = 0
   let mut rejection = None
   for (bundle, url, initiator) in bundles {
     // Classify unrelated predicates for diagnostics only. An unverified
     // statement can never satisfy a policy.
-    if (bundle_statement(bundle) catch { _ => Json::null() })
-      is { "predicateType": String(got), .. } &&
-      got != predicate {
+    if bundle is { "mediaType": String(_), .. } {
+      if @ops.field(bundle, "verificationMaterial") is Null {
+        rejection = Some(
+          "\nError: invalid bundle: validation error: missing verification material",
+        )
+        continue
+      }
+      if @ops.field(bundle, "dsseEnvelope") is Null &&
+        @ops.field(bundle, "messageSignature") is Null {
+        rejection = Some(
+          "\nError: invalid bundle: validation error: missing bundle content",
+        )
+        continue
+      }
+    }
+    let statement = bundle_statement(bundle) catch { _ => Json::null() }
+    if bundle is { "dsseEnvelope": Object(_), .. } &&
+      @ops.text(statement, "predicateType") != predicate {
       mismatched += 1
       continue
     }
@@ -163,6 +265,9 @@ async fn Context::attestations(self : Context, action : String) -> Unit {
         }
         continue
       }
+    }
+    if report {
+      details.write_string(attestation_detail(result, verified.length() + 1))
     }
     let local_zone = if result.times.any(t => t.source is Log(..)) {
       let tz = (io.env)("TZ").unwrap_or("")
@@ -187,15 +292,28 @@ async fn Context::attestations(self : Context, action : String) -> Unit {
       (
         {
           "attestation": {
-            "bundle": bundle,
+            "bundle": bundle_output(bundle),
             "bundle_url": Json::string(url),
             "initiator": Json::string(initiator),
           },
           "verificationResult": verification_output(
-            args, source, cert, result, logs, local_zone,
+            args.value("cert-identity").unwrap_or(""),
+            signer_pattern(args, source),
+            cert,
+            result,
+            logs,
+            local_zone,
           ),
         } : Json),
     )
+  }
+  if verified.is_empty() && report {
+    let stage = if rejection is Some(msg) && msg.has_prefix("\nError: expected") {
+      "Policy"
+    } else {
+      "Sigstore"
+    }
+    (io.stderr)("✗ " + stage + " verification failed\n")
   }
   if mismatched == bundles.length() {
     raise Diagnostic(
@@ -210,8 +328,16 @@ async fn Context::attestations(self : Context, action : String) -> Unit {
   }
   if args.value("format") == Some("json") {
     self.app.json(Json::array(verified), output_filter(args))
-  } else if (io.terminal)(2) {
-    (io.stderr)("✓ Verification succeeded!\n")
+  } else if report {
+    let count = if verified.length() == 1 {
+      "1 attestation"
+    } else {
+      "\{verified.length()} attestations"
+    }
+    (io.stderr)(
+      "✓ Verification succeeded!\n\nThe following \{count} matched the policy criteria\n\n" +
+      details.to_string(),
+    )
   }
 }
 
@@ -322,6 +448,12 @@ fn verify_artifact(
       raise Diagnostic(
         "\nError: expected SourceRepositoryRef to be \{expected}, got \{actual}",
       )
+    Rejected(
+      Invalid(Policy([IssuerMismatch(expected~, actual=Some(actual)), ..])),
+    ) =>
+      raise Diagnostic(
+        "\nError: expected Issuer to be \{expected}, got \{actual}",
+      )
     Rejected(err) => raise Failure(err.message())
     _ => raise Failure("missing verified statement")
   }
@@ -332,7 +464,13 @@ fn verify_artifact(
       ("source-digest", c.source_repository_digest),
     ] {
     if args.value(key) is Some(want) && value != Some(want) {
-      raise Failure("digest mismatch")
+      let field = if key == "source-digest" {
+        "SourceRepositoryDigest"
+      } else {
+        "BuildSignerDigest"
+      }
+      let got = value.unwrap_or("")
+      raise Diagnostic("\nError: expected \{field} to be \{want}, got \{got}")
     }
   }
   if args.value("cert-identity-regex") is Some(pattern) {
@@ -356,4 +494,46 @@ fn verify_artifact(
 fn bundle_statement(bundle : Json) -> Json raise {
   let payload = @ops.text(@ops.field(bundle, "dsseEnvelope"), "payload")
   @json.parse(@utf8.decode(@base64.decode(payload)))
+}
+
+///|
+/// Only read inline Docker credentials for the requested registry. Never
+/// invoke user-configured helpers from a registry authentication challenge.
+async fn Application::registry_auth(
+  self : Application,
+  host : String,
+) -> String? {
+  let dir = if (self.io.env)("DOCKER_CONFIG") is Some(path) && !path.is_empty() {
+    path
+  } else if (self.io.env)("HOME") is Some(home) && !home.is_empty() {
+    home + "/.docker"
+  } else {
+    return None
+  }
+  let path = dir + "/config.json"
+  if !(self.io.exists)(path) {
+    return None
+  }
+  guard @json.parse(@utf8.decode((self.io.read)(path)))
+    is { "auths": Object(auths), .. } else {
+    return None
+  }
+  let names = if host == "registry-1.docker.io" {
+    ["https://index.docker.io/v1/", host, "docker.io"]
+  } else {
+    [host, "https://" + host]
+  }
+  for name in names {
+    if auths.get(name) is Some({ "auth": String(encoded), .. }) &&
+      !encoded.is_empty() {
+      guard encoded =~ re"^[a-zA-Z0-9+/]+=*$" &&
+        (@utf8.decode(@base64.decode(encoded)).contains(":") catch {
+          _ => false
+        }) else {
+        raise Failure("invalid Docker registry credential")
+      }
+      return Some(encoded)
+    }
+  }
+  None
 }

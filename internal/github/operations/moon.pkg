@@ -2,6 +2,7 @@ import {
   "moonbitlang/core/int",
   "moonbitlang/core/string",
   "cli/gh/internal/github",
+  "cli/gh/internal/github/trust",
   "gaato/mttp_core" @http,
   "moonrockz/sigstore",
   "gaato/snappy",

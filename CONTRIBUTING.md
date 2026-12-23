@@ -28,7 +28,7 @@ injected streams as results arrive.
 
 `internal/host` defines file, environment, Git, browser and output operations.
 `internal/host/wasm` implements file, config and cache access.
-`internal/host/process` invokes Git, the browser and macOS Keychain directly.
+`internal/host/process` invokes Git, the browser, macOS Keychain and `codesign` directly.
 `internal/config` owns YAML settings, aliases and account selection.
 
 The client uses core argparse, gaato/mttp, moonjq, YAML, Snappy, mooncrypt
@@ -90,9 +90,16 @@ and runs the same RPCs. On POSIX, the test captures SSH and SCP arguments
 using temporary command stand-ins. It also exchanges binary data through
 the reference CLI's forwarded ports. No test needs a paid Codespace.
 
+Set `GH_REFERENCE_SOURCE` to the root of a [gh 2.102.0 source checkout](https://github.com/cli/cli/tree/v2.102.0/pkg/cmd/attestation/test/data)
+when running `moonx tests/compare.mbtx` to add offline signature checks.
+Both clients use the same bundled trust roots. Cases include reusable
+workflows, mismatched issuers and digests, missing verification material
+and a different artifact paired with a valid bundle.
+
 With `GH_TOKEN` set, run `GH_COMPARE_LIVE=1 moonx tests/compare.mbtx` for
 read-only checks against public repositories. The script also compares a
-downloaded asset and verifies its signed release. It logs retries for
+downloaded asset, verifies its signed release, refreshes both TUF mirrors
+and checks a public GHCR image with registry-hosted evidence. It logs retries for
 transport errors. Rapidly changing lists can differ between requests.
 
 Run `GH_COMPARE_LEAVES=1 moonx tests/compare.mbtx` to enumerate the
@@ -139,17 +146,63 @@ pull requests and a changed description.
   identity in OpenSSH format when it cannot find a usable pair.
 - JSON templates implement a subset of [Go templates](https://pkg.go.dev/text/template)
   and [gh formatting functions](https://cli.github.com/manual/gh_help_formatting).
-  The evaluator handles nested JSON, blocks, pipelines, common `printf` verbs
-  and noninteractive table output. MoonLogQL templates consume string labels
+  The evaluator supports scoped variables, named templates, sorted object
+  iteration, loop control, pipelines, escaping helpers and tables. MoonNum
+  handles numeric formatting for the supported `printf` verbs. String
+  indexing returns UTF-8 bytes and `len` counts bytes as in Go.
+  ANSI styles use a restricted set of numeric SGR parameters to keep data
+  out of control sequences. MoonLogQL templates consume string labels
   and a log line. Standalone printf commands do not expose a typed template
   evaluator. The CLI uses MoonDate for calendar conversion and MoonUCD for
   terminal cell widths.
-- Attestation verification uses Sigstore with SHA-256 file digests.
-  `trusted-root` reads the bundled roots. It does not refresh TUF metadata
-  or fetch OCI attestations.
-- Extension installation supports Git and local scripts, including MoonBit
-  scripts. Copilot launches an installed CLI. Precompiled extension downloads
-  and automatic Copilot installation are outside this implementation.
-- Tests cover noninteractive output and isolated skill directories. Interactive
-  menus, multi-agent skill discovery and extension browsing have limited
-  support. Use a disposable checkout for manual installation tests.
+- [Device authorization](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow)
+  uses the caller's `GH_OAUTH_CLIENT_ID`. The public ID stays with the account
+  for refresh. A new environment override takes priority and token login
+  clears the association. Tests inject OAuth responses and storage. The [refresh flow](https://github.com/cli/cli/blob/v2.102.0/pkg/cmd/auth/refresh/refresh.go)
+  preserves the minimum scopes, applies removals last and checks the active
+  account before saving. Plaintext storage mirrors the active token in
+  `hosts.yml`. Keychain entries stay scoped to the host and username.
+- The Wasm terminal adapter uses [moonbit-community/tty](https://github.com/moonbit-community/tonyfettes-tty)
+  and its embedded C helper for raw key events and hidden token input.
+  It restores terminal state on cancellation. A `TTY_SIDECAR` override
+  disables raw prompts so credentials never go to an external helper.
+  Numbered menus remain available with `GH_ACCESSIBLE_PROMPTER=1` or
+  `TERM=dumb`. If hidden input is unavailable, pipe the token through
+  `--with-token`. Use `GH_PROMPT_DISABLED=1` to disable prompts.
+- [Attestation verification](https://cli.github.com/manual/gh_attestation_verify)
+  uses Sigstore with SHA-256 digests. File downloads can also look up SHA-512
+  subjects. Offline verification requires both a local bundle and a local
+  trust root.
+- [Registry authentication](https://docs.docker.com/reference/api/registry/auth/)
+  uses anonymous access or the matching inline Docker `auths` entry. The CLI
+  requests pull access only. External credential helpers are unsupported.
+  The [OCI referrers API](https://github.com/opencontainers/distribution-spec/blob/main/spec.md#listing-referrers)
+  and fallback tag locate evidence. The client checks exact manifest and
+  layer digests, then applies the same Sigstore policies as for local files.
+  MoonOCI builds image layouts and does not provide a registry client.
+- [Trusted root updates](https://cli.github.com/manual/gh_attestation_trusted-root)
+  pin SHA-256 digests of [Sigstore root 16](https://tuf-repo-cdn.sigstore.dev/16.root.json)
+  and [GitHub root 10](https://tuf-repo.github.com/10.root.json). Both matched
+  the roots independently verified by a fresh gh 2.102.0 installation.
+  `internal/github/trust` implements the [TUF update steps](https://theupdateframework.github.io/specification/latest/)
+  for top-level `trusted_root.json`, P-256 signatures and SHA-256 targets.
+  It checks old and new thresholds on rotation and revalidates cached metadata
+  before use. The cache lasts up to one day and `trusted-root` forces a refresh.
+  A custom HTTPS mirror requires an independently trusted `--tuf-root`.
+  Delegated targets and other key schemes are unsupported.
+  MoonTUF 0.3.0's full client requires an older MoonCrypt RSA API. The CLI
+  uses its signed JSON parser and canonical encoder with MoonCred's signature
+  verifier to keep the same MoonCrypt version as the HTTP and Sigstore stack.
+- [Extension installation](https://github.com/cli/cli/blob/v2.102.0/pkg/cmd/extension/manager.go)
+  searches release assets by platform suffix before cloning a script.
+  The Wasm host reads the runner's machine type on Linux and macOS and
+  uses the processor environment on Windows. Downloads use the repository
+  asset ID and check the SHA-256 digest when GitHub supplies one. This
+  checks file integrity only. Installation never runs the downloaded file.
+  Binary upgrades stage the executable and manifest together. Apple Silicon
+  prefers native releases and allows Intel binaries when Rosetta is installed.
+  The interactive browser supports filtering, README previews and confirmed
+  installation. Native Apple Silicon assets are signed ad hoc with
+  `/usr/bin/codesign` before activation. A signing failure discards the
+  staged directory and preserves the active version. Local extensions can
+  be MoonBit scripts. Automatic Copilot installation remains unsupported.

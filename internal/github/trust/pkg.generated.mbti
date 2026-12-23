@@ -1,0 +1,21 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "cli/gh/internal/github/trust"
+
+import {
+  "cli/gh/internal/github",
+}
+
+// Values
+pub const GITHUB : String = "https://tuf-repo.github.com"
+
+pub const PUBLIC : String = "https://tuf-repo-cdn.sigstore.dev"
+
+pub async fn trusted_root(@github.Client, @github.Cache, String, anchor? : Bytes, refresh? : Bool) -> String
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

@@ -1,5 +1,8 @@
 import {
   "moonbitlang/core/json",
+  "moonbitlang/core/encoding/percent",
+  "moonbitlang/core/encoding/hex",
+  "moonbitstack/moonnum",
   "moonbitlang/core/env",
   "moonbitstack/moonucd/width",
   "moonbitlang/core/string",

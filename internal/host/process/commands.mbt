@@ -29,7 +29,9 @@ pub async fn open_url(url : String) -> Unit {
     _ => "xdg-open"
   }
   ignore(
-    @subprocess.run(tool, [url], stdout=Discard, stderr=Discard) catch {
+    @subprocess.run(tool, [url], stdout=Discard, stderr=Discard, accepted_exit_code=code => {
+      code == 0
+    }) catch {
       _ => raise Failure("could not open browser")
     },
   )
@@ -72,7 +74,9 @@ pub async fn edit(editor : String, content : String) -> String {
   defer @fs.remove(dir, recursive=true)
   let path = dir + "/body.md"
   @fs.write_text(path, content)
-  ignore(@subprocess.run(bin, [..args, path]))
+  guard @subprocess.run(bin, [..args, path]).exit_code == 0 else {
+    raise Failure("editor exited unsuccessfully")
+  }
   @fs.read_text(path).trim_end().to_owned()
 }
 
@@ -123,4 +127,28 @@ pub async fn remote(mode : @host.Remote, args : Array[String]) -> Int32 {
       code
     }
   }
+}
+
+///|
+/// Ad-hoc sign the staged arm64 executable using the same metadata policy
+/// as GitHub CLI. The installed version is untouched if signing fails.
+pub async fn sign_extension(path : String) -> Unit {
+  ignore(
+    @subprocess.run(
+      "/usr/bin/codesign",
+      [
+        "--sign",
+        "-",
+        "--force",
+        "--preserve-metadata=entitlements,requirements,flags,runtime",
+        @fs.realpath(path),
+      ],
+      stdin=Empty,
+      stdout=Discard,
+      stderr=Discard,
+      accepted_exit_code=code => code == 0,
+    ) catch {
+      _ => raise Failure("failed to codesign downloaded binary")
+    },
+  )
 }

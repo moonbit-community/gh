@@ -63,7 +63,11 @@ pub async fn keychain_change(
         stdin=Empty,
         stdout=Discard,
         stderr=Discard,
-      ),
+        // The exit status for errSecItemNotFound (-25300) is 44.
+        accepted_exit_code=code => code == 0 || code == 44,
+      ) catch {
+        _ => raise Failure("could not remove stored credentials")
+      },
     )
   }
 }

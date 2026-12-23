@@ -61,6 +61,9 @@ async fn Application::run_extension(
   let dir = self.data_dir() catch { _ => return None }
   let path = dir + "/extensions/" + name + "/" + name
   if !(self.io.exists)(path) {
+    if (self.io.exists)(path + ".exe") {
+      return Some((self.io.execute)(path + ".exe", args))
+    }
     if (self.io.exists)(path + ".mbtx") {
       return Some((self.io.execute)("moonx", [path + ".mbtx", ..args]))
     }
@@ -100,6 +103,9 @@ async fn Context::extensions(self : Context, action : String) -> Unit {
     }
     let rows = @ops.collect(self.client, req, args.limit(), envelope="items")
     let installed = (io.entries)(root).map(e => e.0)
+    if action == "browse" && self.app.can_prompt() {
+      return self.browse_extensions(root, rows, installed)
+    }
     return self.show(
       Json::array(rows.map(row => search_fields(row, "repos"))),
       row => {
@@ -143,70 +149,16 @@ async fn Context::extensions(self : Context, action : String) -> Unit {
     return
   }
   if action == "install" {
-    let target = args.required("name")
-    let local_path = target.has_prefix(".") || target.has_prefix("/")
-    let repo = if local_path {
-      None
-    } else {
-      Some(source_repository(target, self.client.host))
-    }
-    let folder = if repo is Some(r) {
-      r.name
-    } else if target == "." {
-      (io.git)(["rev-parse", "--show-toplevel"])
-      .split("/")
-      .last()
-      .unwrap_or("")
-      .to_owned()
-    } else {
-      target.trim_end(chars="/").split("/").last().unwrap_or("").to_owned()
-    }
-    let name = extension_name(folder)
-    guard name == folder else {
-      raise Failure("extension repository name must start with gh-")
-    }
-    (io.directory)(root)
-    let dest = root + "/" + name
-    if (io.exists)(dest) {
-      guard args.flag("force") &&
-        repo is Some(r) &&
-        (io.entries)(root).contains((name, @host.Folder)) else {
-        raise Failure("extension already installed")
-      }
-      let remote = (io.git)(["-C", dest, "remote", "get-url", "origin"])
-      guard remote == "https://" + r.host + "/" + r.slug() + ".git" &&
-        args.value("pin") is None else {
-        raise Failure("cannot upgrade an unrelated or pinned extension")
-      }
-      ignore((io.git)(["-C", dest, "pull", "--ff-only"]))
-      return
-    }
-    if repo is Some(r) {
-      let url = "https://" + r.host + "/" + r.slug() + ".git"
-      ignore((io.git)(["clone", "--", url, dest]))
-      errdefer @async.protect_from_cancel(() => (io.remove)(dest))
-      if args.value("pin") is Some(pin) {
-        guard !pin.has_prefix("-") else { raise Failure("invalid pin") }
-        ignore((io.git)(["-C", dest, "checkout", "--detach", pin]))
-      }
-      guard (io.exists)(dest + "/" + name) ||
-        (io.exists)(dest + "/" + name + ".mbtx") else {
-        raise Failure("no executable in extension repository")
-      }
-    } else {
-      guard (io.exists)(target + "/" + name) ||
-        (io.exists)(target + "/" + name + ".mbtx") else {
-        raise Failure("missing extension executable")
-      }
-      (io.link)(target, dest)
-    }
-    return
+    return self.install_extension(root, args.required("name"))
   }
-  let selected = args.value("name").map(extension_name)
+  let selected = args
+    .value("name")
+    .map(raw => extension_name(raw.after("/").unwrap_or(raw[:]).to_owned()))
   guard selected is Some(_) || args.flag("all") || action == "list" else {
     raise Failure("specify an extension name or --all")
   }
   let entries = (io.entries)(root)
+  let mut found = false
   for (name, kind) in entries {
     if !name.has_prefix("gh-") ||
       kind is File ||
@@ -216,14 +168,29 @@ async fn Context::extensions(self : Context, action : String) -> Unit {
     let dir = root + "/" + name
     if kind is Folder &&
       !(io.exists)(dir + "/" + name) &&
+      !(io.exists)(dir + "/" + name + ".exe") &&
       !(io.exists)(dir + "/" + name + ".mbtx") {
       continue
     }
+    found = true
     if action == "remove" {
       (io.remove)(dir)
       return
     }
-    if action == "list" {
+    if kind is Folder && self.app.binary_extension(dir, name) is Some(installed) {
+      if action == "list" {
+        io.print(
+          columns([
+            "gh " + name[3:].to_owned(),
+            installed.repo.slug(),
+            installed.tag,
+          ]) +
+          "\n",
+        )
+      } else {
+        ignore(self.install_binary(installed.repo, dir, Some(installed)))
+      }
+    } else if action == "list" {
       let remote = (io.git)(["-C", dir, "remote", "get-url", "origin"]) catch {
         _ => ""
       }
@@ -234,9 +201,9 @@ async fn Context::extensions(self : Context, action : String) -> Unit {
         _ => ""
       }
       let version = if kind is Link {
-        "local"
+        ""
       } else {
-        (io.git)(["-C", dir, "rev-parse", "--short", "HEAD"]) catch {
+        (io.git)(["-C", dir, "rev-parse", "--short=8", "HEAD"]) catch {
           _ => ""
         }
       }
@@ -265,5 +232,162 @@ async fn Context::extensions(self : Context, action : String) -> Unit {
   }
   if selected is Some(_) {
     raise Failure("extension not installed")
+  }
+  if !found {
+    raise Exit(1)
+  }
+}
+
+///|
+async fn Context::install_extension(
+  self : Context,
+  root : String,
+  target : String,
+) -> Unit {
+  let io = self.app.io
+  let args = self.args
+  let local_path = target.has_prefix(".") || target.has_prefix("/")
+  let repo = if local_path {
+    None
+  } else {
+    Some(source_repository(target, self.client.host))
+  }
+  let folder = if repo is Some(r) {
+    r.name
+  } else if target == "." {
+    (io.git)(["rev-parse", "--show-toplevel"])
+    .split("/")
+    .last()
+    .unwrap_or("")
+    .to_owned()
+  } else {
+    target.trim_end(chars="/").split("/").last().unwrap_or("").to_owned()
+  }
+  let name = extension_name(folder)
+  guard name == folder else {
+    raise Diagnostic("extension name must start with `gh-`")
+  }
+  let command = name[3:].to_owned()
+  if @cli.alias_name([command]) is None ||
+    self.app.config.aliases().contains(command) {
+    raise Diagnostic(
+      Json::string(command).stringify() +
+      " matches the name of a built-in command or alias",
+    )
+  }
+  (io.directory)(root)
+  let dest = root + "/" + name
+  if (io.exists)(dest) {
+    guard repo is Some(r) && (io.entries)(root).contains((name, @host.Folder)) else {
+      raise Failure("extension already installed")
+    }
+    if self.app.binary_extension(dest, name) is Some(installed) {
+      guard installed.repo.slug() == r.slug() && installed.repo.host == r.host else {
+        raise Failure("extension already installed from another repository")
+      }
+      if !args.flag("force") {
+        return (io.stderr)(
+          "! Extension " + r.slug() + " is already installed\n",
+        )
+      }
+      ignore(self.install_binary(r, dest, Some(installed)))
+      return
+    }
+    guard args.flag("force") else {
+      raise Failure("extension already installed")
+    }
+    let remote = (io.git)(["-C", dest, "remote", "get-url", "origin"])
+    guard remote == "https://" + r.host + "/" + r.slug() + ".git" &&
+      args.value("pin") is None else {
+      raise Failure("cannot upgrade an unrelated or pinned extension")
+    }
+    ignore((io.git)(["-C", dest, "pull", "--ff-only"]))
+    return
+  }
+  if repo is Some(r) {
+    if self.install_binary(r, dest, None) {
+      return
+    }
+    let url = "https://" + r.host + "/" + r.slug() + ".git"
+    ignore((io.git)(["clone", "--", url, dest]))
+    errdefer @async.protect_from_cancel(() => (io.remove)(dest))
+    if args.value("pin") is Some(pin) {
+      guard !pin.has_prefix("-") else { raise Failure("invalid pin") }
+      ignore((io.git)(["-C", dest, "checkout", "--detach", pin]))
+    }
+    guard (io.exists)(dest + "/" + name) ||
+      (io.exists)(dest + "/" + name + ".mbtx") else {
+      raise Failure("no executable in extension repository")
+    }
+  } else {
+    guard (io.exists)(target + "/" + name) ||
+      (io.exists)(target + "/" + name + ".mbtx") else {
+      raise Failure("missing extension executable")
+    }
+    (io.link)(target, dest)
+  }
+}
+
+///|
+async fn Context::browse_extensions(
+  self : Context,
+  root : String,
+  rows : Array[Json],
+  installed : Array[String],
+) -> Unit {
+  let io = self.app.io
+  let repos = []
+  for row in rows {
+    let slug = @ops.text(row, "full_name")
+    let repo = @github.Repository::parse(slug, default_host=self.client.host) catch {
+      _ => continue
+    }
+    if slug == repo.slug() &&
+      repo.name.has_prefix("gh-") &&
+      repo.name == @ops.text(row, "name") {
+      repos.push(repo)
+    }
+  }
+  if repos.is_empty() {
+    return io.print("No extensions found\n")
+  }
+  let labels = repos.map(repo => {
+    repo.slug() +
+    (if installed.contains(repo.name) { " (installed)" } else { "" })
+  })
+  labels.push("Quit")
+  for ;; {
+    let selected = self.app.choose("Select an extension:", labels)
+    guard repos.get(selected) is Some(repo) else { return }
+    let options = ["Back", "View README", "Open in browser"]
+    if !installed.contains(repo.name) {
+      options.push("Install")
+    }
+    for ;; {
+      match self.app.choose(repo.slug(), options) {
+        0 => break
+        1 => {
+          let readme = self.repository_readme(repo, None)
+          io.print(
+            String::from_iter(
+              readme
+              .iter()
+              .filter(c => {
+                c is ('\n' | '\t') ||
+                (c.to_int() >= 32 && !(c.to_int() >= 127 && c.to_int() <= 159))
+              }),
+            ) +
+            "\n",
+          )
+        }
+        2 => (io.open_url)("https://" + repo.host + "/" + repo.slug())
+        _ => {
+          if self.app.confirm("Install " + repo.slug() + "?", default=false) {
+            return self.install_extension(root, repo.slug())
+          }
+          break
+        }
+      }
+    }
   }
 }

@@ -6,9 +6,12 @@ pub(all) struct Host {
   create_private : async (String, Bytes) -> Unit
   ssh_config : async (Array[String]) -> String
   env : (String) -> String?
+  menu : async (String, Array[String]) -> Selection
+  read_secret : async (String) -> String?
   read_line : async () -> String?
   execute : async (String, Array[String]) -> Int32
-  install : async (String, Map[String, Bytes], Bool) -> Unit
+  extension_target : async () -> String
+  install : async (String, Map[String, Bytes], Bool, InstallKind) -> Unit
   realpath : async (String) -> String
   entries : async (String) -> Array[(String, Entry)]
   remove : async (String) -> Unit
@@ -49,4 +52,26 @@ pub(all) enum Entry {
   File
   Folder
   Link
+}
+
+///|
+pub(all) enum InstallKind {
+  Skill
+  Extension(String, sign~ : Bool)
+}
+
+///|
+pub fn config_dir(env : (String) -> String?) -> String? {
+  match (env("GH_CONFIG_DIR"), env("XDG_CONFIG_HOME")) {
+    (Some(dir), _) if !dir.is_empty() => Some(dir)
+    (_, Some(dir)) if !dir.is_empty() => Some(dir + "/gh")
+    _ => env("HOME").map(home => home + "/.config/gh")
+  }
+}
+
+///|
+pub(all) enum Selection {
+  Selected(Int32)
+  Cancelled
+  Unavailable
 }

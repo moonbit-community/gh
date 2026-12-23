@@ -30,6 +30,7 @@ pub fn Arguments::flag(Self, String) -> Bool
 pub fn Arguments::flag_value(Self, String) -> Bool?
 pub fn Arguments::limit(Self) -> Int32 raise
 pub fn Arguments::required(Self, String) -> String raise
+pub fn Arguments::validate_auth(Self, interactive~ : Bool) -> Unit raise
 pub fn Arguments::validate_fields(Self) -> Unit raise
 pub fn Arguments::value(Self, String) -> String?
 pub fn Arguments::values(Self, String) -> Array[String]

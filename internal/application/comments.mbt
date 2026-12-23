@@ -3,8 +3,8 @@ async fn Context::ticket_comment(self : Context, n : Int32) -> Unit {
   let args = self.args
   let repo = self.repository()
   let delete = args.flag("delete-last")
-  if delete && !args.flag("yes") {
-    raise Failure("confirm deletion with --yes")
+  if delete {
+    self.confirm_deletion()
   }
   if delete || args.flag("edit-last") {
     let user = self.client.request(@http.Request::get("user"))
