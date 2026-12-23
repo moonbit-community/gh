@@ -6,6 +6,7 @@ pub async fn collect(
   limit : Int32,
   envelope? : String,
   search_query? : String,
+  on_error? : (String, @github.Reply) -> Unit raise,
   keep~ : (Json) -> Bool = _ => true,
 ) -> Array[Json] {
   let rows = []
@@ -20,6 +21,9 @@ pub async fn collect(
       (reply.json() catch { _ => Json::null() })
       is { "errors": [{ "message": String(detail), .. }, ..], .. } {
       raise InvalidQuery(client.redact(query), client.redact(detail))
+    }
+    if reply.failed() && on_error is Some(report) {
+      report(request.url, reply)
     }
     client.check(reply)
     let body = reply.json()

@@ -1,4 +1,9 @@
 import {
+  "moonbitstack/moonrpc/server" @grpc,
+  "moonbitstack/moonrpc/proto",
+  "moonbitstack/moonhttp/http2",
+  "moonbitlang/core/async/aqueue",
+  "cli/gh/internal/github/relay",
   "cli/gh/internal/application",
   "cli/gh/internal/host",
   "cli/gh/internal/github",

@@ -1,4 +1,6 @@
 import {
+  "cli/gh/internal/host",
+  "moonbitlang/core/async/stdio",
   "moonbitlang/core/async/fs",
   "sjq497/shellwords",
   "moonbitlang/core/async",

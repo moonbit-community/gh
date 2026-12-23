@@ -82,3 +82,45 @@ pub async fn execute(bin : String, args : Array[String]) -> Int32 {
     _ => raise Failure("could not start " + bin)
   }
 }
+
+///|
+pub async fn ssh_config(args : Array[String]) -> String {
+  let result = @subprocess.run(
+    "ssh",
+    ["-G", ..args],
+    stdin=Empty,
+    stdout=Collect,
+    stderr=Collect,
+  )
+  guard result.exit_code == 0 else {
+    raise Failure("could not load ssh configuration")
+  }
+  result.stdout_text()
+}
+
+///|
+/// Keep interactive SSH attached to the controlling terminal. SCP diagnostics
+/// go to stderr. Only creation logs displayed on a terminal need filtering.
+pub async fn remote(mode : @host.Remote, args : Array[String]) -> Int32 {
+  match mode {
+    Shell => execute("ssh", args)
+    Copy => @subprocess.run("scp", args, stdin=Empty, stdout=Stderr).exit_code
+    TerminalLog => {
+      let mut code = 1
+      @async.with_task_group(group => {
+        let proc = @subprocess.spawn(group, "ssh", args, stdout=Collect)
+        while proc.stdout.read() is Some(bytes) {
+          @stdio.stdout.write(
+            Bytes::from_iter(
+              bytes
+              .iter()
+              .filter(b => (b >= 32 && b != 127) || b == 9 || b == 10 || b == 13),
+            ),
+          )
+        }
+        code = proc.wait()
+      })
+      code
+    }
+  }
+}

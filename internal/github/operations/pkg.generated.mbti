@@ -26,7 +26,7 @@ pub async fn change_metadata(@github.Client, @github.Repository, Int32, String, 
 
 pub async fn checks(@github.Client, @github.Repository, Int32, required~ : Bool) -> Array[@json.Json]
 
-pub async fn collect(@github.Client, @mttp_core.Request, Int32, envelope? : String, search_query? : String, keep? : (@json.Json) -> Bool) -> Array[@json.Json]
+pub async fn collect(@github.Client, @mttp_core.Request, Int32, envelope? : String, search_query? : String, on_error? : (String, @github.Reply) -> Unit raise, keep? : (@json.Json) -> Bool) -> Array[@json.Json]
 
 pub async fn comment(@github.Client, @github.Repository, Int32, String) -> String
 

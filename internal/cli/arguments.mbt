@@ -98,6 +98,21 @@ pub fn Arguments::csv(self : Arguments, name : String) -> Array[String] {
 /// resolving a checkout, looking up credentials or opening files.
 fn Arguments::outcome(self : Arguments) -> Outcome {
   match (self.command, self.action) {
+    (Codespace, "ports") if self.nested == "forward" &&
+      self.values("ports").is_empty() =>
+      return Invalid("requires at least 1 arg(s), only received 0\n")
+    (Codespace, "ssh") if self.value("server-port") is Some(port) =>
+      if (Some(@string.parse_int(port)) catch { _ => None }) is None {
+        let quoted = Json::string(port).stringify()
+        return Invalid(
+          usage_text(
+            "invalid argument \{quoted} for \"--server-port\" flag: strconv.ParseInt: parsing \{quoted}: invalid syntax",
+            "codespace ssh [<flags>...] [-- <ssh-flags>...] [<command>]",
+            remote_options(copy=false),
+            flags=false,
+          ),
+        )
+      }
     (Auth, "login") if self.flag("with-token") =>
       for key in ["web", "scopes"] {
         if self.flag(key) || self.value(key) is Some(_) {

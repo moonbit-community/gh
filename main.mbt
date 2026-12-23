@@ -4,7 +4,15 @@ async fn main {
   defer backend.close()
   let app : @application.Application = {
     backend,
+    connect: @relay.connect,
     io: {
+      terminal: @host_wasm.terminal,
+      remote: @host_process.remote,
+      read_chunk: () => @stdio.stdin.read(),
+      create_private: (path, data) => {
+        @fs.write_binary(path, data, permission=0o600, create_mode=CreateNew)
+      },
+      ssh_config: @host_process.ssh_config,
       env: @env.get_env_var,
       install: @host_wasm.install,
       execute: @host_process.execute,

@@ -241,6 +241,20 @@ const OFFLINE =
 
 ///|
 const LOCAL_TOKEN =
+  #|cs cp file.txt
+  #|cs cp a b
+  #|cs ports forward
+  #|cs ssh --server-port invalid
+  #|cs ssh --stdio
+  #|cs ssh --config --profile dev
+  #|cs ssh -c demo --stdio --config
+  #|cs ssh -c demo --stdio --server-port 2222
+  #|cs ssh -c demo --stdio --profile dev
+  #|cs ssh -c demo --config --server-port 2222
+  #|cs ssh -c demo -- -i
+  #|cs ports forward -c demo 80
+  #|cs ports forward -c demo invalid:80
+  #|cs ports forward -c demo 80:invalid
   #|pr list --limit 0
   #|issue list --limit 0
   #|auth token

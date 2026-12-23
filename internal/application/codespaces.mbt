@@ -183,6 +183,10 @@ async fn Context::codespaces(self : Context, action : String) -> Unit {
     (owner is None || repo is None) else {
     raise Failure("select by codespace, repository or owner")
   }
+  if action is ("ssh" | "cp" | "logs" | "jupyter" | "rebuild") ||
+    (action == "ports" && args.nested == "forward") {
+    return self.connect_spaces(name, owner, filter)
+  }
   let scoped_delete = action == "delete" && org is Some(_)
   let rows = if name is None || scoped_delete {
     let path = if filter is Some(slug) {
@@ -190,9 +194,8 @@ async fn Context::codespaces(self : Context, action : String) -> Unit {
     } else {
       base
     }
-    @ops.collect(
-      self.client,
-      @http.Request::get(path),
+    self.list_spaces(
+      path,
       if action == "list" {
         args.limit()
       } else if many || scoped_delete {
@@ -200,20 +203,9 @@ async fn Context::codespaces(self : Context, action : String) -> Unit {
       } else {
         2
       },
-      envelope="codespaces",
-      keep=fn(row) {
-        let repository = @ops.text(@ops.field(row, "repository"), "full_name")
-        (name is None || name == Some(@ops.text(row, "name"))) &&
-        (
-          owner is None ||
-          owner.map(s => repository.to_lower().has_prefix(s.to_lower() + "/")) ==
-          Some(true)
-        ) &&
-        (
-          filter is None ||
-          filter.map(s => s.to_lower()) == Some(repository.to_lower())
-        )
-      },
+      owner,
+      filter,
+      name?,
     )
   } else {
     []
@@ -286,8 +278,8 @@ async fn Context::codespaces(self : Context, action : String) -> Unit {
       ignore(self.client.request(@http.Request::post(endpoint + "/stop")))
       return
     }
-    if !(action is ("view" | "delete" | "code")) {
-      return self.space_connection(n)
+    if action == "ports" {
+      return self.manage_ports(n)
     }
     let row = if name is None || scoped_delete {
       rows[i]

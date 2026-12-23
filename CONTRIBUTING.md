@@ -66,6 +66,8 @@ for the host platform.
 export GH_REFERENCE=/path/to/gh
 moonx tests/compare.mbtx
 moon test tests/commands/reference_test.mbt
+moon test tests/commands/codespace_test.mbt
+moon test internal/github/relay
 ```
 
 The first command creates separate temporary homes for both clients. It
@@ -77,6 +79,12 @@ client uses a loopback proxy with synthetic credentials and responses.
 The proxy never forwards requests. Without `GH_REFERENCE`, `moon test`
 still checks the MoonBit implementation against the fixtures.
 
+The Codespaces tests use a local WebSocket relay and a MoonRPC HTTP/2 server.
+With `GH_REFERENCE` set, the official CLI negotiates SSH with the test relay
+and runs the same RPCs. On POSIX, the test captures SSH and SCP arguments
+using temporary command stand-ins. It also exchanges binary data through
+the reference CLI's forwarded ports. No test needs a paid Codespace.
+
 With `GH_TOKEN` set, run `GH_COMPARE_LIVE=1 moonx tests/compare.mbtx` for
 read-only checks against public repositories. The script also compares a
 downloaded asset and verifies its signed release. It logs retries for
@@ -84,13 +92,20 @@ transport errors. Rapidly changing lists can differ between requests.
 
 ## Integration boundaries
 
-- Codespace management uses GitHub REST. Port management uses a separate,
-  scoped token for the hosted Dev Tunnels origin. SSH, SCP, logs, Jupyter,
-  rebuild and port forwarding need the [Codespaces relay](https://github.com/cli/cli/blob/v2.102.0/internal/codespaces/connection/connection.go)
-  and [Dev Tunnels SSH channels](https://github.com/microsoft/dev-tunnels/blob/v0.2.0/go/tunnels/client.go).
-  [moonbit_openssh 0.2.4](https://github.com/riantr/moonbit_openssh)
-  requires a host socket adapter on Wasm. MoonX does not provide that
-  adapter. These commands report the missing relay explicitly.
+- Codespace management uses GitHub REST. The [Dev Tunnels service](https://learn.microsoft.com/azure/developer/dev-tunnels/security)
+  receives separate management and connect tokens. `internal/github/relay`
+  follows Microsoft's [v1 client](https://github.com/microsoft/dev-tunnels/blob/v0.2.0/go/tunnels/ssh/client_session.go).
+  The host announces ports and the client opens `forwarded-tcpip` channels
+  over SSH inside WSS. [moonbit_openssh 0.2.4](https://github.com/riantr/moonbit_openssh)
+  requires a custom Wasm socket host and lacks an async transport. We use
+  core WebSocket and MoonCrypt for the subset required by this relay.
+  The transport negotiates P-256 ECDH, P-256 or P-384 ECDSA host keys,
+  AES-256-CTR and HMAC-SHA-256 in encrypt-then-MAC mode. It checks advertised
+  host keys when present.
+- `internal/github/codespaces` uses MoonRPC for the [internal services](https://github.com/cli/cli/tree/v2.102.0/internal/codespaces/rpc)
+  on port 16634. System OpenSSH handles terminal sessions, copying and log
+  commands over forwarded loopback ports. The CLI generates an Ed25519
+  identity in OpenSSH format when it cannot find a usable pair.
 - Attestation verification uses Sigstore with SHA-256 file digests.
   `trusted-root` reads the bundled roots. It does not refresh TUF metadata
   or fetch OCI attestations.

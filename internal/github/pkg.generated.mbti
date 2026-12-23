@@ -28,22 +28,32 @@ pub fn Client::Client(String, &@mttp_core.Backend, token? : String) -> Self rais
 pub async fn Client::attach(Self, String, String, String, Bytes) -> String
 pub async fn Client::cached_get(Self, @mttp_core.Request, Cache, UInt64) -> Reply
 pub fn Client::check(Self, Reply, graphql? : Bool) -> Unit raise
+pub fn Client::codespace_error(Self, String, Reply) -> String raise
 pub async fn Client::copilot(Self) -> Self
 pub async fn Client::device_login(Self, String, Array[String], async (String, String) -> Unit) -> String
 pub async fn Client::download(Self, String, binary? : Bool) -> Bytes
+pub async fn Client::forward_port(Self, @json.Json, Int32, internal~ : Bool) -> Unit
 pub async fn Client::graphql(Self, String, @json.Json) -> @json.Json
 pub async fn Client::public_download(Self, String) -> Reply
 pub fn Client::redact(Self, String) -> String
+pub async fn Client::relay_endpoint(Self, @json.Json) -> Endpoint
 pub async fn Client::request(Self, @mttp_core.Request) -> @json.Json
 pub async fn Client::send(Self, @mttp_core.Request) -> Reply
 pub async fn Client::tunnel_ports(Self, @json.Json, change? : (Int32, String)) -> @json.Json
 pub async fn Client::upload_asset(Self, Repository, String, String, Bytes, label? : String) -> Unit
+
+pub struct Endpoint {
+  url : String
+  token : String
+  keys : Array[String]
+}
 
 pub struct Reply {
   status : Int32
   headers : @mttp_core.Headers
   bytes : Bytes
 }
+pub fn Reply::failed(Self) -> Bool
 pub fn Reply::json(Self) -> @json.Json raise
 pub fn Reply::next(Self) -> String?
 

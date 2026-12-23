@@ -4,6 +4,7 @@ package "cli/gh/internal/application"
 import {
   "cli/gh/internal/config",
   "cli/gh/internal/github",
+  "cli/gh/internal/github/relay",
   "cli/gh/internal/host",
   "gaato/mttp_core",
 }
@@ -14,6 +15,7 @@ import {
 
 // Types and methods
 pub(all) struct Application {
+  connect : async (@github.Endpoint, async (@relay.Tunnel) -> Unit) -> Unit
   io : @host.Host
   backend : &@mttp_core.Backend
   config : @config.Store

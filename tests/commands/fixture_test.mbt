@@ -29,6 +29,12 @@ async fn invoke(
     "GH_REPO": "acme/widgets",
   },
   input~ : Bytes = b"",
+  tunnel? : @relay.Tunnel,
+  configured~ : String = "",
+  terminal~ : Bool = false,
+  on_open? : async (String) -> Unit,
+  on_error? : async (String) -> Unit,
+  on_execute? : async (String, Array[String]) -> Int32,
   files? : Map[String, Bytes],
   cache~ : Map[String, String] = Map([]),
   config? : Map[String, String],
@@ -41,12 +47,44 @@ async fn invoke(
     ignore(backend.expect(_ => true, reply))
   }
   let out = @buffer.Buffer()
+  let mut unread = !input.is_empty()
   let err = StringBuilder()
   let app : @application.Application = {
     backend,
+    connect: (_, run) => {
+      run(tunnel.unwrap_or_error(Failure("unexpected relay connection")))
+    },
     io: {
+      terminal: _ => terminal,
+      remote: (mode, args) => {
+        let bin = if mode is Copy { "scp" } else { "ssh" }
+        if on_execute is Some(f) {
+          return f(bin, args)
+        }
+        guard programs is Some(calls) else { fail("unexpected remote command") }
+        calls.push([bin, ..args])
+        0
+      },
+      read_chunk: () => {
+        if unread {
+          unread = false
+          Some(input)
+        } else {
+          None
+        }
+      },
+      create_private: (path, data) => {
+        guard files is Some(store) && !store.contains(path) else {
+          fail("unexpected key creation")
+        }
+        store[path] = data
+      },
+      ssh_config: _ => configured,
       env: key => env.get(key),
       open_url: url => {
+        if on_open is Some(f) {
+          return f(url)
+        }
         if browser is Some(links) {
           links.push(url)
         } else {
@@ -130,7 +168,12 @@ async fn invoke(
         }
       },
       stdout: b => out.write_bytesview(b),
-      stderr: s => err.write_string(s),
+      stderr: s => {
+        err.write_string(s)
+        if on_error is Some(f) {
+          f(s)
+        }
+      },
     },
     cache: {
       get: k => cache.get(k),
