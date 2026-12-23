@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: [ubuntu-24.04, macos-15-intel, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -34,15 +34,15 @@ jobs:
       - run: moon build --release --deny-warn --target wasm .
       - run: moonx tests/wasm_contract.mbtx
       - name: Compare against pinned GitHub CLI
-        if: matrix.os == 'macos-15'
+        if: runner.os == 'macOS'
         env:
-          GH_REFERENCE: ${{ runner.temp }}/gh_2.102.0_macOS_arm64/bin/gh
+          GH_REFERENCE: ${{ runner.temp }}/gh_2.102.0_macOS_amd64/bin/gh
         run: |
           cd "$RUNNER_TEMP"
-          archive=gh_2.102.0_macOS_arm64.zip
+          archive=gh_2.102.0_macOS_amd64.zip
           curl --fail --silent --show-error --location --retry 3 -O "https://github.com/cli/cli/releases/download/v2.102.0/$archive"
-          echo "da922c20d1792e5b2cbf375593d7a658acf034c12c84e007e71c76ef959c337e  $archive" | shasum -a 256 --check
-          unzip -q "$archive" gh_2.102.0_macOS_arm64/bin/gh
+          echo "b245f24eb2bf5f75b426b4c26da3651a107f8d5b6f4fddfbfccc5679041378b3  $archive" | shasum -a 256 --check
+          unzip -q "$archive" gh_2.102.0_macOS_amd64/bin/gh
           cd "$GITHUB_WORKSPACE"
           moonx tests/upstream.mbtx --generate
           moon fmt internal/cli
