@@ -1,10 +1,11 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "cli/gh/internal/github/operations"
 
 import {
   "cli/gh/internal/github",
   "gaato/mttp_core",
   "moonbitlang/core/json",
+  "moonrockz/sigstore",
 }
 
 // Values
@@ -47,6 +48,8 @@ pub async fn dispatch_workflow(@github.Client, @github.Repository, String, Strin
 pub fn field(@json.Json, String) -> @json.Json
 
 pub async fn find_pull(@github.Client, @github.Repository, String) -> @json.Json
+
+pub async fn find_release(@github.Client, @github.Repository, String?) -> @json.Json?
 
 pub async fn issue_branches(@github.Client, @github.Repository, Int32) -> Array[@json.Json]
 
@@ -94,7 +97,7 @@ pub async fn update_release(@github.Client, @github.Repository, String, Map[Stri
 
 pub fn url(@json.Json) -> String raise
 
-pub async fn verify_release(@github.Client, @github.Repository, String, Bytes?) -> @json.Json
+pub async fn verify_release(@github.Client, @github.Repository, String, @sigstore.ArtifactDigest?, @github.Cache) -> VerifiedRelease
 
 pub async fn workflow_id(@github.Client, @github.Repository, String, all? : Bool) -> String
 
@@ -155,6 +158,13 @@ pub(all) enum TicketChange {
   UpdateBranch(rebase~ : Bool)
 }
 pub async fn TicketChange::apply(Self, @github.Client, @github.Repository, @json.Json) -> Unit
+
+pub struct VerifiedRelease {
+  bundle : @json.Json
+  result : @sigstore.VerifiedBundle
+  reference : String
+  subjects : Array[@json.Json]
+}
 
 // Type aliases
 

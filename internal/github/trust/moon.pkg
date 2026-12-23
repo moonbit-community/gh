@@ -1,0 +1,21 @@
+import {
+  "cli/gh/internal/github",
+  "erzhuzi259/moontuf/wire",
+  "moonbitstack/mooncred/x509",
+  "moonbitstack/mooncrypt/hash/sha2",
+  "moonbitstack/moondate" @date,
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/encoding/hex",
+  "moonbitlang/core/json",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+  "moonrockz/sigstore",
+}
+
+import {
+  "moonbitstack/mooncrypt/sign/ecdsa",
+  "gaato/mttp_core/testing",
+  "moonbitlang/core/async",
+} for "wbtest"
+
+supported_targets = "wasm"

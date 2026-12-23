@@ -25,18 +25,39 @@ async fn Application::setup_git(
       (name == host && self.environment_token(name) is Some(_)) else {
       raise Failure("no credentials for " + name)
     }
-    let key = "credential.https://\{name}.helper"
-    let helper = "!moonx cli/gh auth git-credential --hostname \{name}"
-    let old = (self.io.git)(["config", "--global", "--get-all", key]) catch {
-      _ => ""
-    }
-    if old.split("\n").last() == Some(helper[:]) {
-      continue
-    }
-    // An empty helper resets the previous chain without deleting user settings.
-    ignore((self.io.git)(["config", "--global", "--add", key, ""]))
-    ignore((self.io.git)(["config", "--global", "--add", key, helper]))
+    self.configure_helper(name)
   }
+}
+
+///|
+fn git_helper(host : String) -> (String, String) {
+  (
+    "credential.https://\{host}.helper",
+    "!moonx cli/gh auth git-credential --hostname \{host}",
+  )
+}
+
+///|
+async fn Application::uses_helper(self : Application, host : String) -> Bool {
+  let (key, helper) = git_helper(host)
+  let old = (self.io.git)(["config", "--global", "--get-all", key]) catch {
+    _ => ""
+  }
+  old.trim_end().split("\n").last() == Some(helper[:])
+}
+
+///|
+async fn Application::configure_helper(
+  self : Application,
+  host : String,
+) -> Unit {
+  if self.uses_helper(host) {
+    return
+  }
+  let (key, helper) = git_helper(host)
+  // An empty helper resets the previous chain without deleting user settings.
+  ignore((self.io.git)(["config", "--global", "--add", key, ""]))
+  ignore((self.io.git)(["config", "--global", "--add", key, helper]))
 }
 
 ///|

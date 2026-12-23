@@ -92,10 +92,7 @@ async fn Context::connect_spaces(
   if repo is Some(_) && rows is [only] {
     return self.space_connection(@ops.text(only, "name"), action)
   }
-  let io = self.app.io
-  guard (io.env)("GH_PROMPT_DISABLED") is None &&
-    (io.terminal)(0) &&
-    (io.terminal)(1) else {
+  guard self.app.can_prompt() else {
     raise Diagnostic("choosing codespace: error getting answers: no terminal")
   }
   rows.sort_by((a, b) => {
@@ -104,17 +101,11 @@ async fn Context::connect_spaces(
       @ops.text(a, "created_at"),
     )
   })
-  for i, row in rows {
-    let label = clean(
-      @ops.text(row, "name") + " " + @ops.text(row, "display_name"),
-    )
-    (io.stderr)("\{i+1}. " + label.replace_all(old="\u001b", new="") + "\n")
-  }
-  (io.stderr)("Choose codespace: ")
-  guard (io.read_line)() is Some(line) else {
-    raise Failure("no codespace selected")
-  }
-  let n = if line.is_empty() { 1 } else { @cli.positive(line, "selection") }
-  guard n <= rows.length() else { raise Failure("invalid codespace selection") }
-  self.space_connection(@ops.text(rows[n - 1], "name"), action)
+  let n = self.app.choose(
+    "Choose codespace:",
+    rows.map(row => {
+      @ops.text(row, "name") + " " + @ops.text(row, "display_name")
+    }),
+  )
+  self.space_connection(@ops.text(rows[n], "name"), action)
 }

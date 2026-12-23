@@ -81,7 +81,8 @@ async test "device OAuth checks the verification host and waits for authorizatio
     ok({ "login": "alice" }),
   ])
   assert_eq(r.code, 0)
-  assert_eq(browser[0], "https://github.com/login/device")
+  assert_true(browser.is_empty())
+  assert_true(r.stderr.contains("https://github.com/login/device"))
   assert_eq(r.requests[0].request.url, "https://github.com/login/device/code")
   assert_false(r.requests[1].request.headers.contains("Authorization"))
   assert_true(
@@ -93,9 +94,9 @@ async test "device OAuth checks the verification host and waits for authorizatio
   let refresh = invoke(
     [
       "auth", "refresh", "--hostname", "github.com", "--insecure-storage", "--remove-scopes",
-      "workflow", "--scopes", "project",
+      "workflow,repo", "--scopes", "project,workflow",
     ],
-    env~,
+    env={},
     config~,
     browser~,
     replies=[
@@ -110,8 +111,10 @@ async test "device OAuth checks the verification host and waits for authorizatio
   )
   assert_eq(refresh.code, 0, msg=refresh.stderr)
   let scopes = @utf8.decode(refresh.requests[1].body.unwrap())
+  assert_true(scopes.contains("fixture-app"))
   assert_true(
     scopes.contains("project") &&
+    scopes.contains("repo") &&
     scopes.contains("read") &&
     !scopes.contains("workflow"),
   )
@@ -244,4 +247,261 @@ async test "host config overrides do not change the default editor or other alia
   )
   assert_eq(invoke(["alias", "delete", "--all"], env~, config~).code, 0)
   assert_eq(invoke(["co", "--help"], env~, config~).code, 1)
+}
+
+///|
+async test "device failures never persist partial credentials or disclose the response" {
+  let env = { "GH_OAUTH_CLIENT_ID": "test" }
+  let config = Map([])
+  let args = ["auth", "login", "--insecure-storage"]
+  let device : Json = {
+    "user_code": "ABC-123",
+    "device_code": "device-secret",
+    "verification_uri": "https://github.com/login/device",
+    "interval": 1,
+    "expires_in": 15,
+  }
+  for
+    (reason, diagnostic) in [
+      ("access_denied", "denied"),
+      ("expired_token", "expired"),
+      ("bad_code", "failed"),
+    ] {
+    let result = invoke(args, env~, config~, replies=[
+      ok(device),
+      ok({
+        "error": Json::string(reason),
+        "error_description": "device-secret",
+        "access_token": "hidden",
+      }),
+    ])
+    assert_eq(result.code, 1)
+    assert_true(result.stderr.contains(diagnostic))
+    assert_false(
+      result.stderr.contains("device-secret") ||
+      result.stderr.contains("hidden"),
+    )
+    assert_true(config.is_empty())
+  }
+  let expires = invoke(args, env~, config~, replies=[
+    ok({
+      "user_code": "ABC-123",
+      "device_code": "secret",
+      "verification_uri": "https://github.com/login/device",
+      "expires_in": 1,
+    }),
+  ])
+  assert_true(expires.stderr.contains("expired"))
+  assert_eq(expires.requests.length(), 1)
+  let browser = []
+  let logged = invoke(
+    args,
+    env~,
+    config~,
+    terminal=true,
+    browser~,
+    input=b"1\n2\n\n\n",
+    replies=[
+      ok(device),
+      ok({ "error": "authorization_pending" }),
+      ok({ "access_token": "first" }),
+      ok({ "login": "alice" }),
+    ],
+  )
+  assert_eq(logged.code, 0, msg=logged.stderr)
+  assert_eq(browser, ["https://github.com/login/device"])
+  assert_true(config["hosts.yml"].contains("ssh"))
+  let saved = config["hosts.yml"]
+  let changed = invoke(
+    ["auth", "refresh", "--reset-scopes", "--insecure-storage"],
+    env~,
+    config~,
+    terminal=true,
+    browser~,
+    input=b"\n",
+    replies=[
+      ok(device),
+      ok({ "access_token": "second" }),
+      ok({ "login": "bob" }),
+    ],
+  )
+  assert_eq(changed.code, 1)
+  assert_true(
+    changed.stderr.contains("alice") && changed.stderr.contains("bob"),
+  )
+  assert_eq(config["hosts.yml"], saved)
+}
+
+///|
+async test "account selection switches pairs and protects ambiguous logout" {
+  let env = Map([])
+  let config = Map([])
+  let args = ["auth", "login", "--with-token", "--insecure-storage"]
+  let insufficient = invoke(args, env~, config~, input=b"secret", replies=[
+    @testing.Canned::bytes(
+      200,
+      headers=@http.Headers::of([("X-OAuth-Scopes", "gist")]),
+    ),
+  ])
+  assert_true(
+    insufficient.stderr.contains("missing required scopes 'repo', 'read:org'"),
+  )
+  assert_true(config.is_empty())
+  for user in ["alice", "bob"] {
+    assert_eq(
+      invoke(args, env~, config~, input=@utf8.encode("token-" + user), replies=[
+        ok({ "login": Json::string(user) }),
+      ]).code,
+      0,
+    )
+  }
+  assert_eq(invoke(["auth", "switch"], env~, config~).code, 0)
+  assert_eq(invoke(["auth", "token"], env~, config~).text(), "token-alice\n")
+  let logout = ["auth", "logout"]
+  let original = config["hosts.yml"]
+  for
+    result in [
+      invoke(logout, env~, config~),
+      invoke(logout, env~, config~, terminal=true),
+      invoke(
+        logout,
+        env={ "GH_PROMPT_DISABLED": "1" },
+        terminal=true,
+        config~,
+        input=b"1\n",
+      ),
+    ] {
+    assert_eq(result.code, 1)
+  }
+  assert_eq(config["hosts.yml"], original)
+  let success = invoke(logout, env~, config~, terminal=true, input=b"4\n1\n")
+  assert_eq(success.code, 0, msg=success.stderr)
+  assert_eq(invoke(["auth", "token"], env~, config~).text(), "token-bob\n")
+}
+
+///|
+async test "interactive HTTPS configures only the selected Git host after device authorization" {
+  let config = Map([])
+  let git = []
+  let env = { "GH_OAUTH_CLIENT_ID": "test" }
+  let browser = []
+  let r = invoke(
+    ["auth", "login", "--web", "--git-protocol", "https", "--insecure-storage"],
+    terminal=true,
+    input=b"yes\n\n",
+    env~,
+    git~,
+    config~,
+    browser~,
+    replies=[
+      ok({
+        "user_code": "ABC-123",
+        "device_code": "private",
+        "verification_uri": "https://github.com/login/device",
+        "interval": 1,
+        "expires_in": 10,
+      }),
+      ok({ "access_token": "oauth-example" }),
+      ok({ "login": "alice" }),
+    ],
+  )
+  assert_eq(r.code, 0, msg=r.stderr)
+  assert_true(@utf8.decode(r.requests[0].body.unwrap()).contains("workflow"))
+  assert_eq(git.last().unwrap()[3], "credential.https://github.com.helper")
+  assert_false(git.iter().any(cmd => cmd.join(" ").contains("oauth-example")))
+  let status = invoke(
+    ["auth", "status", "--json", "hosts"],
+    env={ "GH_TOKEN": "external" },
+    config~,
+    replies=[ok({ "login": "bot" }), ok({ "login": "alice" })],
+  )
+  assert_true(
+    @json.parse(status.text())
+    is {
+      "hosts": {
+        "github.com": [
+          { "login": "bot", "active": true, .. },
+          { "login": "alice", "active": false, .. },
+        ],
+        ..
+      },
+      ..
+    },
+  )
+  assert_false(status.text().contains("\"token\":"))
+}
+
+///|
+async test "slow_down postpones polling beyond a short device authorization lifetime" {
+  let r = invoke(
+    ["auth", "login", "--web", "--insecure-storage"],
+    env={ "GH_OAUTH_CLIENT_ID": "test" },
+    config={},
+    replies=[
+      ok({
+        "user_code": "ABC-123",
+        "device_code": "private",
+        "verification_uri": "https://github.com/login/device",
+        "interval": 1,
+        "expires_in": 3,
+      }),
+      ok({ "error": "slow_down" }),
+    ],
+  )
+  assert_eq(r.code, 1)
+  assert_eq(r.requests.length(), 2)
+  assert_true(r.stderr.contains("expired"))
+}
+
+///|
+async test "interactive login selects hidden input and validates credentials without echo" {
+  let args = argv(
+    "auth login --hostname github.com --git-protocol ssh --insecure-storage",
+  )
+  let config = Map([])
+  let on_menu : async (String, Array[String]) -> @host.Selection = (_, choices) => {
+    assert_eq(choices, [
+      "Login with a web browser", "Paste an authentication token",
+    ])
+    Selected(1)
+  }
+  let cancelled = invoke(args, terminal=true, config~, env={}, on_menu=(_, _) => {
+    Cancelled
+  })
+  assert_eq(cancelled.code, 2)
+  assert_true(cancelled.requests.is_empty())
+  let aborted = invoke(args, terminal=true, config~, env={}, on_menu~, on_secret=_ => {
+    None
+  })
+  assert_eq(aborted.code, 2)
+  assert_true(aborted.requests.is_empty())
+  assert_true(config.is_empty())
+  let logged = invoke(
+    args,
+    terminal=true,
+    config~,
+    env={},
+    on_menu~,
+    on_secret=_ => Some("fixture-hidden"),
+    replies=[ok({ "login": "alice" })],
+  )
+  assert_eq(logged.code, 0, msg=logged.stderr)
+  assert_false(logged.stderr.contains("fixture-hidden"))
+  assert_false(logged.text().contains("fixture-hidden"))
+  assert_eq(
+    logged.requests[0].request.headers.get("Authorization"),
+    Some("Bearer fixture-hidden"),
+  )
+  assert_eq(logged.requests[0].request.url, "https://api.github.com/user")
+  let accessible = invoke(
+    args,
+    terminal=true,
+    config~,
+    env={ "GH_ACCESSIBLE_PROMPTER": "1" },
+    input=b"2\n",
+    on_menu=(_, _) => fail("unexpected menu"),
+    on_secret=_ => None,
+  )
+  assert_eq(accessible.code, 2)
+  assert_true(accessible.stderr.contains("2. Paste an authentication token"))
 }

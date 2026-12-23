@@ -7,8 +7,16 @@ requests, find failed Actions runs, and query the GitHub API.
 
 [MoonX](https://docs.moonbitlang.com/en/stable/toolchain/moon/moonx.html)
 downloads and runs the Wasm package. Sign in first. Set
-`GH_TOKEN` or `GITHUB_TOKEN` for GitHub.com. On macOS, you can also pipe a token
-to `moonx cli/gh auth login --with-token` to store it in Keychain.
+`GH_TOKEN` or `GITHUB_TOKEN` for GitHub.com. Run `moonx cli/gh auth login`
+to choose browser login or paste a token without echo. On macOS, tokens
+are stored in Keychain by default. For scripts, pipe a token to
+`moonx cli/gh auth login --with-token`.
+
+For browser sign-in, set `GH_OAUTH_CLIENT_ID` to the client ID of an OAuth
+app with [device flow](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow)
+enabled. Run `moonx cli/gh auth login --web` with token environment variables
+unset. `auth refresh` reuses the public client ID saved for that account.
+`--insecure-storage` saves tokens in plain text.
 
 ```sh
 moonx cli/gh auth status
@@ -33,13 +41,43 @@ Run these commands in a Git checkout or set `GH_REPO=OWNER/REPO`.
 The `api` command fills in `{owner}` and `{repo}` from the selected repository.
 
 ```sh
-moonx cli/gh pr list --limit 5 --json number,title
+moonx cli/gh pr list --limit 5 --json number,title \
+  --template '{{range .}}{{tablerow .number .title}}{{end}}{{tablerender}}'
 moonx cli/gh run list --status failure --limit 5
 moonx cli/gh api 'repos/{owner}/{repo}/issues' --jq '.[].title'
 ```
 
 To target another repository once, use `moonx cli/gh pr list -R cli/cli`.
 Add `--help` to any command to see its flags.
+
+Use the arrow keys or type to filter menu choices. Press Esc to cancel.
+Set `GH_PROMPT_DISABLED=1` in scripts. In a terminal, `issue create` and
+`pr create` can prompt for missing fields and open your editor before submission.
+
+## Verify a release
+
+```sh
+moonx cli/gh release verify v2.102.0 -R cli/cli --format json
+moonx cli/gh release verify-asset v2.102.0 gh_2.102.0_checksums.txt -R cli/cli
+```
+
+The second command expects the asset in the current directory.
+Use `attestation verify FILE -R OWNER/REPO` for a build artifact. For a
+container image, pass `oci://REGISTRY/NAME:TAG` and add `--bundle-from-oci`
+to read the attestations from the registry.
+
+Run `moonx cli/gh attestation trusted-root --verify-only` to refresh the
+trust metadata. For offline file verification, save the output without
+`--verify-only` and pass it to `--custom-trusted-root` along with `--bundle`.
+
+## Extensions
+
+Use `extension browse` to filter repositories and preview their READMEs.
+Run `extension install OWNER/gh-NAME --pin TAG` for a precompiled release
+or `extension install ./gh-NAME` for a local extension. Inspect updates with
+`extension upgrade --all --dry-run`. On Apple Silicon, `codesign` applies
+an ad-hoc signature to native binaries. This does not verify the publisher.
+Only run extensions you trust. They can access your environment.
 
 ## Connect to a Codespace
 

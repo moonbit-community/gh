@@ -37,6 +37,31 @@ pub async fn Store::credential(
 }
 
 ///|
+/// Other GitHub clients read the active plaintext token at the host level.
+/// Always clear that slot when switching back to secure storage.
+fn set_active(account : Section, login : String) -> Unit raise {
+  account["user"] = String(login)
+  let details = section(section(account, "users"), login)
+  if string_value(details, "oauth_token") is Some(token) {
+    account["oauth_token"] = String(token)
+  } else {
+    account.remove("oauth_token")
+  }
+}
+
+///|
+/// A device grant belongs to one OAuth app on one host. Keep its public ID
+/// with the account so refresh never borrows another account's application.
+pub async fn Store::oauth_client(
+  self : Store,
+  host : String,
+  login : String,
+) -> String? {
+  let account = section(self.load("hosts.yml"), host)
+  string_value(section(section(account, "users"), login), "oauth_client_id")
+}
+
+///|
 pub async fn Store::activate(
   self : Store,
   host : String,
@@ -44,6 +69,7 @@ pub async fn Store::activate(
   token : String,
   plaintext~ : Bool,
   protocol? : String,
+  oauth_client? : String,
 ) -> Unit {
   guard login =~ re"^[a-zA-Z0-9_.\-]+$" else {
     raise Failure("invalid account name")
@@ -55,6 +81,11 @@ pub async fn Store::activate(
   let leaving_keyring = plaintext &&
     users.contains(login) &&
     !details.contains("oauth_token")
+  if oauth_client is Some(id) {
+    details["oauth_client_id"] = String(id)
+  } else {
+    details.remove("oauth_client_id")
+  }
   if plaintext {
     details["oauth_token"] = String(token)
   } else {
@@ -63,7 +94,7 @@ pub async fn Store::activate(
   }
   users[login] = Map(details)
   account["users"] = Map(users)
-  account["user"] = String(login)
+  set_active(account, login)
   if protocol is Some(p) {
     account["git_protocol"] = String(p)
   }
@@ -86,7 +117,7 @@ pub async fn Store::switch_user(
   guard section(account, "users").contains(user) else {
     raise Failure("account is not configured")
   }
-  account["user"] = String(user)
+  set_active(account, user)
   self.write("hosts.yml", hosts)
 }
 
@@ -100,17 +131,16 @@ pub async fn Store::logout(self : Store, host : String, user : String?) -> Unit 
   guard users.contains(login) else {
     raise Failure("account is not configured")
   }
-  if Some(login) == active && users.length() > 1 {
-    raise Failure(
-      "switch to another account before removing the active account",
-    )
-  }
   if string_value(section(users, login), "oauth_token") is None {
     (self.update)(host, login, None)
   }
   users.remove(login)
   if Some(login) == active {
-    account.remove("user")
+    if users.keys().next() is Some(next) {
+      set_active(account, next)
+    } else {
+      hosts.remove(host)
+    }
   }
   self.write("hosts.yml", hosts)
 }

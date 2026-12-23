@@ -18,6 +18,17 @@ fn output_filter(args : @cli.Arguments) -> Filter? raise {
 }
 
 ///|
+async fn Application::color_enabled(self : Application) -> Bool {
+  let env = self.io.env
+  if !(env("CLICOLOR_FORCE").unwrap_or("") is ("" | "0")) {
+    return true
+  }
+  env("NO_COLOR").unwrap_or("").is_empty() &&
+  env("CLICOLOR") != Some("0") &&
+  (!env("GH_FORCE_TTY").unwrap_or("").is_empty() || (self.io.terminal)(1))
+}
+
+///|
 async fn Application::json(
   self : Application,
   data : Json,
@@ -25,7 +36,7 @@ async fn Application::json(
   escapes~ : Bool = false,
 ) -> Unit {
   if query is Some(Template(template)) {
-    self.io.print(template.render(data, escapes~))
+    self.io.print(template.render(data, escapes~, color=self.color_enabled()))
   } else if query is Some(Jq(query)) {
     let results = query.eval_all(data) catch {
       _ => raise Failure("jq evaluation failed")

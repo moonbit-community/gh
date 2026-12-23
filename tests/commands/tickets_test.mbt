@@ -219,3 +219,58 @@ async test "attaching to an existing issue preserves its body and uses the uploa
     },
   )
 }
+
+///|
+async test "ticket prompts cancel before writes and never consume redirected input" {
+  let args = ["issue", "create"]
+  let input = b"\nTitle\nBody\n3\n"
+  for
+    result in [
+      invoke(args, input~, terminal=true),
+      invoke(
+        ["pr", "create", "--base", "main", "--head", "branch"],
+        input~,
+        terminal=true,
+      ),
+      invoke(["issue", "comment", "1"], input=b"test\nCancel\n", terminal=true),
+      invoke(
+        ["issue", "comment", "1", "--delete-last"],
+        input=b"no\n",
+        terminal=true,
+      ),
+    ] {
+    assert_eq(result.code, 2, msg=result.stderr)
+    assert_true(result.requests.is_empty())
+  }
+  let offline = invoke(args, input~)
+  assert_eq(offline.code, 1)
+  assert_false(offline.stderr.contains("? Title"))
+  let result = invoke(args, terminal=true, input=b"Title\nBody\nSubmit\n", replies=[
+    ok({ "html_url": "https://github.com/acme/widgets/issues/1" }),
+  ])
+  assert_eq(result.code, 0, msg=result.stderr)
+  assert_true(result.body(0) is { "title": "Title", "body": "Body", .. })
+  assert_eq(result.text(), "https://github.com/acme/widgets/issues/1\n")
+}
+
+///|
+async test "interactive editor can revise a body before submission" {
+  let r = invoke(
+    ["issue", "create", "-t", "Title"],
+    terminal=true,
+    input=b"Draft\n2\n1\n",
+    env={
+      "GH_REPO": "acme/widgets",
+      "GH_TOKEN": "fixture",
+      "GH_EDITOR": "test-editor",
+    },
+    on_edit=(cmd, content) => {
+      assert_eq(cmd, "test-editor")
+      assert_eq(content, "Draft")
+      "Revised\nbody"
+    },
+    replies=[ok({ "html_url": "https://github.com/acme/widgets/issues/2" })],
+  )
+  assert_eq(r.code, 0, msg=r.stderr)
+  assert_true(r.body(0) is { "body": "Revised\nbody", .. })
+}

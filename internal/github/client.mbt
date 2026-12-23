@@ -140,6 +140,7 @@ async fn Client::exchange(
   self : Client,
   request : @http.Request,
   authenticated~ : Bool,
+  max~ : Int32 = MAX_RESPONSE,
 ) -> Reply {
   let mut headers = request.headers
   if !headers.contains("Accept") {
@@ -154,18 +155,29 @@ async fn Client::exchange(
     headers = headers.add("Authorization", "Bearer " + value)
   }
   let wire = { ..request, headers, }
+  // A large asset can make steady progress for longer than one API request.
+  // Bound each idle read and keep the same total byte limit in read_all.
+  let timeout = Some(30000)
   let response = self.backend.send(wire, {
-    timeout_ms: Some(30000),
-    body: Exchange(max_bytes=MAX_RESPONSE),
+    timeout_ms: timeout,
+    body: if headers.get("Accept") == Some("application/octet-stream") {
+      Stream(idle_ms=timeout)
+    } else {
+      Exchange(max_bytes=max)
+    },
   }) catch {
-    _ =>
-      raise Failure(
-        "could not complete \{request.meth} request to \{self.host}",
-      )
+    _ => {
+      let host = @http.Url::parse(request.url).host.unwrap_or(self.host)
+      raise Failure("could not complete \{request.meth} request to \{host}")
+    }
   }
   defer response.close()
-  let bytes = response.body.read_all(max=MAX_RESPONSE) catch {
-    _ => raise Failure("could not read GitHub response")
+  let bytes = response.body.read_all(max~) catch {
+    @http.TransportError(kind=Timeout(..), ..) =>
+      raise Failure("response body read timed out")
+    @http.TransportError(kind=TooLarge(limit~), ..) =>
+      raise Failure("response exceeds \{limit} bytes")
+    _ => raise Failure("could not read response body")
   }
   { status: response.status, headers: response.headers, bytes, }
 }

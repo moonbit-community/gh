@@ -1,4 +1,16 @@
 ///|
+async fn Context::editor(self : Context) -> String {
+  let settings = self.app.config.settings(Some(self.client.host))
+  if (self.app.io.env)("GH_EDITOR") is Some(value) {
+    value
+  } else if !settings["editor"].is_empty() {
+    settings["editor"]
+  } else {
+    (self.app.io.env)("EDITOR").unwrap_or("vi")
+  }
+}
+
+///|
 async fn Context::body(self : Context, initial~ : String = "") -> String {
   let args = self.args
   let mut content = if args.value("body-file") is Some(path) {
@@ -20,26 +32,37 @@ async fn Context::body(self : Context, initial~ : String = "") -> String {
   } else {
     initial
   }
+  let prompt_comment = args.action == "comment" &&
+    !args.flag("editor") &&
+    args.value("body") is None &&
+    args.value("body-file") is None &&
+    args.value("attach") is None &&
+    self.app.can_prompt()
+  if prompt_comment {
+    content = self.submit_body(
+      if initial.is_empty() {
+        self.app.prompt("Comment:")
+      } else {
+        (self.app.io.edit)(self.editor(), initial)
+      },
+    )
+  }
   if args.flag("editor") {
-    let settings = self.app.config.settings(Some(self.client.host))
-    let editor = if (self.app.io.env)("GH_EDITOR") is Some(value) {
-      value
-    } else if !settings["editor"].is_empty() {
-      settings["editor"]
-    } else {
-      (self.app.io.env)("EDITOR").unwrap_or("vi")
-    }
     if args.action == "create" {
       content = args.value("title").unwrap_or("") + "\n\n" + content
     }
-    content = (self.app.io.edit)(editor, content)
+    content = (self.app.io.edit)(self.editor(), content)
   }
   guard !content.is_empty() ||
     args.value("attach") is Some(_) ||
     args.value("body") is Some(_) else {
     raise Failure("missing body")
   }
-  self.attach(content)
+  if args.action == "create" && args.command is (Issue | Pull) {
+    content
+  } else {
+    self.attach(content)
+  }
 }
 
 ///|
@@ -82,6 +105,18 @@ async fn Context::content(
     }
   }
   fields
+}
+
+///|
+async fn Context::submit_body(self : Context, initial : String) -> String {
+  let mut body = initial
+  for ;; {
+    match self.app.choose("What's next?", ["Submit", "Edit body", "Cancel"]) {
+      0 => return body
+      1 => body = (self.app.io.edit)(self.editor(), body)
+      _ => raise Exit(2)
+    }
+  }
 }
 
 ///|
@@ -134,8 +169,25 @@ async fn Context::create_ticket(self : Context, kind : @ops.Ticket) -> Unit {
     }
     return (self.app.io.open_url)(page + "?" + params.join("&"))
   }
+  if (fields.get("title") is None || fields.get("body") is None) &&
+    self.app.can_prompt() {
+    while fields.get("title") is (None | Some(String(""))) {
+      fields["title"] = Json::string(self.app.prompt("Title:"))
+    }
+    let body = if fields.get("body") is Some(String(body)) {
+      body
+    } else {
+      self.app.prompt("Body (optional):")
+    }
+    fields["body"] = Json::string(self.submit_body(body))
+  }
   guard fields.get("title") is Some(String(title)) && !title.trim().is_empty() else {
     raise Failure("a non-empty --title is required")
+  }
+  if args.value("attach") is Some(_) {
+    fields["body"] = Json::string(
+      self.attach(@ops.text(Json::object(fields), "body")),
+    )
   }
   if args.flag("dry-run") {
     return self.app.io.print(Json::object(fields).stringify() + "\n")

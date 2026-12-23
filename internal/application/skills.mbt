@@ -171,7 +171,7 @@ async fn Context::skills(self : Context, action : String) -> Unit {
   )
   (io.directory)(dir)
   for item in items {
-    (io.install)(dir + "/" + item.name, item.files, args.flag("force"))
+    (io.install)(dir + "/" + item.name, item.files, args.flag("force"), Skill)
     let display = if (io.env)("HOME") is Some(home) &&
       dir.has_prefix(home + "/") {
       "~" + dir[home.length():].to_owned()
@@ -260,7 +260,7 @@ async fn Context::installed_skills(self : Context, update : Bool) -> Unit {
       }
       if !args.flag("dry-run") {
         new_skill.files["SKILL.md"] = new_skill.document()
-        (io.install)(folder, new_skill.files, true)
+        (io.install)(folder, new_skill.files, true, Skill)
       }
       io.print(name + "\n")
     } else {

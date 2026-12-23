@@ -8,6 +8,7 @@ import {
   "cli/gh/internal/host",
   "cli/gh/internal/github",
   "gaato/mttp",
+  "moonrockz/sigstore",
   "gaato/mttp_core" @http,
   "gaato/mttp_core/testing",
   "moonbitlang/core/archive/zip",

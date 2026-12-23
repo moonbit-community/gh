@@ -93,9 +93,7 @@ async fn Context::discussions(self : Context, action : String) -> Unit {
   if action == "comment" && args.required("number").has_prefix("DC_") {
     let id = Json::string(args.required("number"))
     if args.flag("delete") {
-      guard args.flag("yes") else {
-        raise Failure("confirm deletion with --yes")
-      }
+      self.confirm_deletion()
       ignore(
         self.client.graphql(
           "mutation($id:ID!){deleteDiscussionComment(input:{id:$id}){clientMutationId}}",

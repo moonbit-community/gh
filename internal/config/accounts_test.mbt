@@ -39,7 +39,7 @@ async test "account switch preserves both accounts and never serializes a keyrin
 }
 
 ///|
-async test "plaintext credentials belong to one user and switching only changes the active name" {
+async test "plaintext active token follows account selection and logout" {
   let host = "example.org"
   let files = Map([])
   let config = store(files, Map([]))
@@ -50,9 +50,14 @@ async test "plaintext credentials belong to one user and switching only changes 
     hosts.get(host) is Some(Map(account)) else {
     fail("missing account")
   }
-  assert_false(account.contains("oauth_token"))
+  assert_eq(account.get("oauth_token"), Some(@yaml.Yaml::String("first-token")))
   assert_true(
     config.credential(host, None) == Some(("first-token", "hosts.yml")),
+  )
+  config.logout(host, None)
+  assert_false(files["hosts.yml"].contains("first-token"))
+  assert_true(
+    config.credential(host, None) == Some(("next-token", "hosts.yml")),
   )
   config.set(None, "git_protocol", "https")
   assert_eq(config.settings(Some(host))["git_protocol"], "ssh")
@@ -88,4 +93,36 @@ async test "changing storage for one account removes its previous credential" {
   config.activate(host, "alice", "fourth", plaintext=false)
   assert_false(files["hosts.yml"].contains("third"))
   assert_true(config.credential(host, None) == Some(("fourth", "keyring")))
+}
+
+///|
+async test "refresh client IDs follow the account and disappear on token replacement" {
+  let config = store(Map([]), Map([]))
+  config.activate(
+    "github.com",
+    "alice",
+    "first",
+    plaintext=false,
+    oauth_client="device-a",
+  )
+  config.activate(
+    "github.com",
+    "bob",
+    "second",
+    plaintext=true,
+    oauth_client="device-b",
+  )
+  config.activate(
+    "git.example",
+    "alice",
+    "third",
+    plaintext=true,
+    oauth_client="enterprise",
+  )
+  config.switch_user("github.com", "alice")
+  assert_eq(config.oauth_client("github.com", "alice"), Some("device-a"))
+  config.activate("github.com", "alice", "token", plaintext=false)
+  assert_eq(config.oauth_client("github.com", "alice"), None)
+  assert_eq(config.oauth_client("github.com", "bob"), Some("device-b"))
+  assert_eq(config.oauth_client("git.example", "alice"), Some("enterprise"))
 }

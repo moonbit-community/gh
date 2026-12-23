@@ -105,3 +105,131 @@ test "tablerow cannot pass control sequences from a remote title" {
   let tpl = @format.parse("{{tablerow .title}}")
   assert_eq(tpl.render({ "title": "hi\u001b!" }), "hi!\n")
 }
+
+///|
+test "Go template range keeps typed indices and isolates loop variables" {
+  let tpl = @format.parse(
+    (
+      #|{{$name := "before"}}{{range $i, $v := .rows}}{{if gt $i 0}},{{end}}{{printf "%d" $i}}={{$v.name}}/{{$.name}}{{$name = .name}}{{end}}:{{$name}}:{{(index .rows 0).name}}
+    ),
+  )
+  assert_eq(
+    tpl.render({ "name": "root", "rows": [{ "name": "a" }, { "name": "b" }] }),
+    "0=a/root,1=b/root:b:a",
+  )
+  assert_eq(
+    @format.parse("{{range $k,$v:=.}}{{$k}}={{$v}} {{end}}").render({
+      "z": 3,
+      "apple": 1,
+    }),
+    "apple=1 z=3 ",
+  )
+}
+
+///|
+test "block scope, else if, lazy logic and embedded delimiters" {
+  let tpl = @format.parse(
+    (
+      #|{{$v := "outer"}}{{if .empty}}no{{else if or .ok (index .rows 99)}}{{with $v := .ok}}{{$v}}{{end}}{{end}}{{/* }} */}}{{$v}}{{printf "}}"}}
+    ),
+  )
+  assert_eq(tpl.render({ "ok": "yes" }), "yesouter}}")
+  for
+    source in [
+      "{{if .}}{{$x := .}}{{end}}{{$x}}", "{{$x = .}}", "{{range $k,$v := .}}{{end}}{{$v}}",
+    ] {
+    assert_true(
+      (Some(@format.parse(source).render([1])) catch { _ => None }) is None,
+    )
+  }
+}
+
+///|
+test "named templates reset root and loop control applies only to the nearest range" {
+  let tpl = @format.parse(
+    (
+      #|{{define "row"}}{{$.name | replace "-" " "}}{{end}}{{range .}}{{if .skip}}{{continue}}{{end}}{{if .done}}{{break}}{{end}}{{template "row" .}}{{end}}
+    ),
+  )
+  assert_eq(
+    tpl.render([
+      { "skip": true },
+      { "name": "a-b" },
+      { "done": true },
+      { "name": "c" },
+    ]),
+    "a b",
+  )
+  assert_eq(
+    @format.parse("{{range 3}}{{printf \"%d\" .}}{{end}}").render(null),
+    "012",
+  )
+  assert_eq(@format.parse("{{slice . 1 3}}").render([1, 2, 3, 4]), "[2 3]")
+  assert_eq(
+    @format.parse("{{printf \"%.2s\" .}}").render("猫猫猫"),
+    "猫猫",
+  )
+  assert_true((Some(@format.parse("{{break}}")) catch { _ => None }) is None)
+  let recursive = @format.parse(
+    "{{define \"x\"}}{{template \"x\"}}{{end}}{{template \"x\"}}",
+  )
+  assert_true((Some(recursive.render(null)) catch { _ => None }) is None)
+}
+
+///|
+test "ANSI table width excludes decorations and styles cannot inject escape sequences" {
+  let tpl = @format.parse(
+    (
+      #|{{tablerow (color .style .text) "x"}}{{tablerow "abc" "y"}}{{tablerender}}
+    ),
+  )
+  let data : Json = { "style": "red+b", "text": "A" }
+  assert_eq(tpl.render(data), "A    x\nabc  y\n")
+  assert_eq(
+    tpl.render(data, color=true),
+    "\u001b[0;1;31mA\u001b[0m    x\nabc  y\n",
+  )
+  let hostile = tpl.render(
+    { "style": "\u001b[2J", "text": "\u001b[2J" },
+    color=true,
+  )
+  assert_false(hostile.contains("\u001b[2J"))
+}
+
+///|
+test "index preserves UTF-8 bytes and printf distinguishes int, uint8 and float64" {
+  let source =
+    #|{{$b := index "猫" 0}}{{printf "%T %02X %06d %.2f" $b $b -2 .value}}
+  assert_eq(
+    @format.parse(source).render({ "value": 1.25 }),
+    "uint8 E7 -00002 1.25",
+  )
+  assert_eq(
+    @format.parse("{{printf \"%[2]s:%[1]s\" \"a\" \"b\"}}").render(null),
+    "b:a",
+  )
+  assert_true(
+    (Some(@format.parse("{{eq . 1}}").render(1)) catch { _ => None }) is None,
+  )
+}
+
+///|
+test "template print and escaping helpers operate on the formatted arguments" {
+  let source =
+    #|{{print 1 2 "x" 3 4 true}} {{html .}} {{urlquery .}} {{js .}}
+  assert_eq(
+    @format.parse(source).render("<& a"),
+    "1 2x3 4 true &lt;&amp; a %3C%26+a \\u003C\\u0026 a",
+  )
+}
+
+///|
+test "unreachable references and separately defined templates respect lexical scope" {
+  for
+    src in [
+      "{{if false}}{{$missing}}{{end}}", "{{$v := .}}{{define \"row\"}}{{$v}}{{end}}",
+      "{{if .}}{{$v := .}}{{else}}{{$v}}{{end}}",
+    ] {
+    assert_true((Some(@format.parse(src)) catch { _ => None }) is None)
+  }
+}

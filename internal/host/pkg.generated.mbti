@@ -1,7 +1,8 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "cli/gh/internal/host"
 
 // Values
+pub fn config_dir((String) -> String?) -> String?
 
 // Errors
 
@@ -20,9 +21,12 @@ pub(all) struct Host {
   create_private : async (String, Bytes) -> Unit
   ssh_config : async (Array[String]) -> String
   env : (String) -> String?
+  menu : async (String, Array[String]) -> Selection
+  read_secret : async (String) -> String?
   read_line : async () -> String?
   execute : async (String, Array[String]) -> Int32
-  install : async (String, Map[String, Bytes], Bool) -> Unit
+  extension_target : async () -> String
+  install : async (String, Map[String, Bytes], Bool, InstallKind) -> Unit
   realpath : async (String) -> String
   entries : async (String) -> Array[(String, Entry)]
   remove : async (String) -> Unit
@@ -42,10 +46,21 @@ pub(all) struct Host {
 pub async fn Host::current_branch(Self) -> String
 pub async fn Host::print(Self, String) -> Unit
 
+pub(all) enum InstallKind {
+  Skill
+  Extension(String, sign~ : Bool)
+}
+
 pub(all) enum Remote {
   Shell
   Copy
   TerminalLog
+}
+
+pub(all) enum Selection {
+  Selected(Int32)
+  Cancelled
+  Unavailable
 }
 
 // Type aliases

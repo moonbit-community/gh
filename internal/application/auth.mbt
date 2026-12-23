@@ -43,22 +43,50 @@ async fn Application::auth(
     self.git_credential(host, args)
     return 0
   }
-  if action is ("login" | "refresh" | "logout" | "switch") {
-    if self.environment_token(host) is Some((_, key)) {
-      raise Failure("unset " + key + " before changing stored accounts")
+  if action is ("logout" | "switch") {
+    self.select_account(action, host, args)
+    return 0
+  }
+  if action is ("login" | "refresh") {
+    let interactive = !args.flag("with-token") && self.can_prompt()
+    args.validate_auth(interactive~)
+    let host = if args.value("hostname") is Some(_) {
+      host
+    } else if action == "refresh" {
+      let hosts = self.config.accounts().keys().collect()
+      hosts.sort_by(String::lexical_compare)
+      guard !hosts.is_empty() else {
+        raise Diagnostic(
+          "not logged in to any hosts. Use 'gh auth login' to authenticate with a host",
+        )
+      }
+      let i = if hosts.length() == 1 {
+        0
+      } else {
+        self.choose("What account do you want to refresh auth for?", hosts)
+      }
+      @github.hostname(hosts[i])
+    } else if interactive && !args.flag("web") {
+      if self.choose("Where do you use GitHub?", ["GitHub.com", "Other"]) == 0 {
+        "github.com"
+      } else {
+        @github.hostname(self.prompt("Hostname:"))
+      }
+    } else {
+      host
     }
-    if action is ("logout" | "switch") && self.config.accounts().is_empty() {
-      raise Diagnostic("not logged in to any hosts")
+    self.check_writable(host, action)
+    let protocol = if action == "login" &&
+      interactive &&
+      args.value("git-protocol") is None {
+      let i = self.choose(
+        "What is your preferred protocol for Git operations on this host?",
+        ["HTTPS", "SSH"],
+      )
+      Some(if i == 0 { "https" } else { "ssh" })
+    } else {
+      args.value("git-protocol")
     }
-    if action == "logout" {
-      self.config.logout(host, args.value("user"))
-      return 0
-    }
-    if action == "switch" {
-      self.config.switch_user(host, args.required("user"))
-      return 0
-    }
-    let protocol = args.value("git-protocol")
     if protocol is Some(p) && !(p is ("https" | "ssh")) {
       raise Failure("expected https or ssh")
     }
@@ -68,26 +96,87 @@ async fn Application::auth(
         .accounts()
         .get(host)
         .bind(users => users.get(0))
-        .unwrap_or_error(Failure("no stored account to refresh")),
+        .unwrap_or_error(
+          Diagnostic(
+            "not logged in to " +
+            host +
+            ". use 'gh auth login' to authenticate with this host",
+          ),
+        ),
       )
+    } else {
+      None
+    }
+    let https = interactive &&
+      protocol.unwrap_or(self.config.settings(Some(host))["git_protocol"]) ==
+      "https"
+    let configured = https && self.uses_helper(host)
+    let setup = https &&
+      !configured &&
+      self.confirm(
+        "Authenticate Git with your GitHub credentials?",
+        default=true,
+      )
+    let paste = interactive &&
+      action == "login" &&
+      !args.flag("web") &&
+      self.choose("How would you like to authenticate GitHub CLI?", [
+        "Login with a web browser", "Paste an authentication token",
+      ]) ==
+      1
+    let oauth_client = if args.flag("with-token") || paste {
+      None
+    } else if (self.io.env)("GH_OAUTH_CLIENT_ID") is Some(id) && !id.is_empty() {
+      Some(id)
+    } else if previous is Some(login) {
+      self.config.oauth_client(host, login)
     } else {
       None
     }
     let token = if args.flag("with-token") {
       @utf8.decode((self.io.read)("-")).trim().to_owned()
+    } else if paste {
+      (self.io.stderr)(
+        "Tip: you can generate a Personal Access Token here https://\{host}/settings/tokens\n",
+      )
+      guard (self.io.read_secret)("Paste your authentication token:")
+        is Some(value) else {
+        raise Exit(2)
+      }
+      value.trim().to_owned()
     } else {
-      self.device_login(host, args, previous)
+      guard oauth_client is Some(app) && app =~ re"^[a-zA-Z0-9_\-]+$" else {
+        raise Failure(
+          "set GH_OAUTH_CLIENT_ID for device login or use gh auth login --with-token",
+        )
+      }
+      self.device_login(
+        host,
+        app,
+        args,
+        previous,
+        interactive~,
+        git=setup || configured,
+      )
     }
     guard !token.is_empty() && token.iter().all(c => c.is_ascii_graphic()) else {
       raise Failure("invalid token format")
     }
     let client = @github.Client(host, self.backend, token~)
-    guard client.request(@http.Request::get("user"))
-      is { "login": String(login), .. } else {
+    let profile = client.send(@http.Request::get("user"))
+    client.check(profile)
+    if oauth_client is None &&
+      profile.headers.get("X-OAuth-Scopes") is Some(header) &&
+      !header.is_empty() {
+      check_token_scopes(header)
+    }
+    guard profile.json() is { "login": String(login), .. } else {
       raise Failure("invalid user response")
     }
     if previous is Some(name) && !login.equal_ignore_ascii_case(name) {
-      raise Failure("signed in with a different account")
+      raise Diagnostic(
+        "error refreshing credentials for \{name}, received credentials for \{login}, did you use the correct account in the browser?",
+      )
     }
     self.config.activate(
       host,
@@ -95,8 +184,19 @@ async fn Application::auth(
       token,
       plaintext=args.flag("insecure-storage"),
       protocol?,
+      oauth_client?,
     )
-    (self.io.stderr)("Logged in as \{login}\n")
+    if setup {
+      self.configure_helper(host)
+    }
+    if !args.flag("with-token") {
+      if !paste {
+        (self.io.stderr)("✓ Authentication complete.\n")
+      }
+      if action == "login" {
+        (self.io.stderr)("✓ Logged in as \{login}\n")
+      }
+    }
     return 0
   }
   if action == "token" {
@@ -131,28 +231,37 @@ async fn Application::auth_status(
   }
   let results = Map([])
   let mut invalid = false
+  let report = StringBuilder()
   for raw in hosts {
     let name = @github.hostname(raw)
     let users = config.get(name).unwrap_or([])
     let entries : Array[Json] = []
     let protocol = self.config.settings(Some(name))["git_protocol"]
     let use_env = name == host && self.environment_token(name) is Some(_)
-    let count = if args.flag("active") || use_env {
-      1
-    } else {
-      users.length().max(1)
+    let accounts : Array[String?] = []
+    if use_env {
+      accounts.push(None)
     }
-    for i in 0..<count {
-      let login = users.get(i)
-      let credential = if use_env {
+    for user in users {
+      accounts.push(Some(user))
+    }
+    for i, login in accounts {
+      if i > 0 && args.flag("active") {
+        break
+      }
+      let from_env = login is None
+      let credential = if from_env {
         self.environment_token(name)
       } else {
         self.config.credential(name, login)
       }
-      if credential is None && login is None {
-        continue
+      let (token, storage) = credential.unwrap_or(("", "missing"))
+      let source = if storage == "hosts.yml" &&
+        @host.config_dir(self.io.env) is Some(dir) {
+        dir + "/hosts.yml"
+      } else {
+        storage
       }
-      let (token, source) = credential.unwrap_or(("", "missing"))
       let mut scopes = ""
       let profile = if token.is_empty() {
         Json::null()
@@ -169,11 +278,7 @@ async fn Application::auth_status(
       }
       let user = @ops.text(profile, "login")
       let ok = !user.is_empty() &&
-        (
-          use_env ||
-          login is None ||
-          user.equal_ignore_ascii_case(login.unwrap_or(""))
-        )
+        user.equal_ignore_ascii_case(login.unwrap_or(user))
       let active = i == 0
       let account = if user.is_empty() { login.unwrap_or("") } else { user }
       let shown = if args.flag("show-token") {
@@ -188,31 +293,72 @@ async fn Application::auth_status(
         "active": Json::boolean(active),
         "host": Json::string(name),
         "login": Json::string(account),
-        "token": Json::string(shown),
         "tokenSource": Json::string(source),
         "gitProtocol": Json::string(protocol),
         "state": Json::string(if ok { "success" } else { "error" }),
+      }
+      if args.flag("show-token") && !token.is_empty() {
+        entry["token"] = Json::string(token)
+      }
+      if !ok {
+        entry["error"] = "could not validate token"
       }
       if !scopes.is_empty() {
         entry["scopes"] = Json::string(scopes)
       }
       entries.push(Json::object(entry))
       if json is None {
+        if i == 0 {
+          if !results.is_empty() {
+            report.write_char('\n')
+          }
+          report.write_string(name + "\n")
+        } else {
+          report.write_char('\n')
+        }
         if ok {
-          self.io.print(
-            "\{name}\n  ✓ Logged in to \{name} account \{account} (\{source})\n  - Active account: \{active}\n  - Git operations protocol: \{protocol}\n  - Token: \{shown}\n",
+          report.write_string(
+            "  ✓ Logged in to \{name} account \{account} (\{source})\n  - Active account: \{active}\n  - Git operations protocol: \{protocol}\n  - Token: \{shown}\n",
           )
-          if !scopes.is_empty() {
-            let list = scopes
+          if token.has_prefix("ghp_") || token.has_prefix("gho_") {
+            let list = if scopes.is_empty() {
+              "none"
+            } else {
+              scopes
               .split(",")
               .map(s => "'" + s.trim().to_owned() + "'")
               .collect()
-            self.io.print("  - Token scopes: " + list.join(", ") + "\n")
+              .join(", ")
+            }
+            report.write_string("  - Token scopes: " + list + "\n")
+            let missing = missing_scopes(scopes)
+            if !missing.is_empty() {
+              report.write_string(
+                "  ! Missing required token scopes: " +
+                missing.join(", ") +
+                "\n  - To request missing scopes, run: gh auth refresh -h \{name}\n",
+              )
+            }
           }
         } else {
-          (self.io.stderr)(
-            "Failed to log in to \{name} account \{account} (\{source})\n",
+          let target = if account.is_empty() {
+            "using token"
+          } else {
+            "account " + account
+          }
+          report.write_string(
+            "  X Failed to log in to \{name} \{target} (\{source})\n  - Active account: \{active}\n  - The token in \{source} is invalid.\n",
           )
+          if !from_env {
+            let action = if token.has_prefix("gho_") {
+              "refresh"
+            } else {
+              "login"
+            }
+            report.write_string(
+              "  - To re-authenticate, run: gh auth \{action} -h \{name}\n  - To forget about this account, run: gh auth logout -h \{name} -u \{account}\n",
+            )
+          }
         }
       }
     }
@@ -222,7 +368,18 @@ async fn Application::auth_status(
   }
   if results.is_empty() {
     (self.io.stderr)(
-      "You are not logged into any GitHub hosts. To log in, run: gh auth login\n",
+      if !config.is_empty() && args.value("hostname") is Some(_) {
+        "You are not logged into any accounts on \{host}\n"
+      } else {
+        let login = if self.color_enabled() {
+          @format.styled_text("default+b", "gh auth login")
+        } else {
+          "gh auth login"
+        }
+        "You are not logged into any GitHub hosts. To log in, run: " +
+        login +
+        "\n"
+      },
     )
   }
   if json is Some(_) {
@@ -233,8 +390,10 @@ async fn Application::auth_status(
     return 1
   }
   if invalid {
+    (self.io.stderr)(report.to_string())
     1
   } else {
+    self.io.print(report.to_string())
     0
   }
 }
@@ -243,15 +402,18 @@ async fn Application::auth_status(
 async fn Application::device_login(
   self : Application,
   host : String,
+  app : String,
   args : @cli.Arguments,
   previous : String?,
+  interactive~ : Bool,
+  git~ : Bool,
 ) -> String {
-  guard (self.io.env)("GH_OAUTH_CLIENT_ID") is Some(app) && !app.is_empty() else {
-    raise Failure(
-      "set GH_OAUTH_CLIENT_ID for device login or use gh auth login --with-token",
-    )
-  }
   let scopes = ["repo", "read:org", "gist"]
+  let additional = args.csv("scopes")
+  if git {
+    additional.push("workflow")
+  }
+  let remove = args.csv("remove-scopes")
   if previous is Some(account) && !args.flag("reset-scopes") {
     guard self.config.credential(host, Some(account)) is Some((token, _)) else {
       raise Failure("missing stored credential")
@@ -259,16 +421,13 @@ async fn Application::device_login(
     let client = @github.Client(host, self.backend, token~)
     let old = client.send(@http.Request::get("user"))
     client.check(old)
-    let remove = args.csv("remove-scopes")
     for raw in old.headers.get("X-OAuth-Scopes").unwrap_or("").split(",") {
       let scope = raw.trim().to_owned()
-      if !scope.is_empty() && !remove.contains(scope) && !scopes.contains(scope) {
-        scopes.push(scope)
-      }
+      additional.push(scope)
     }
   }
-  for scope in args.csv("scopes") {
-    if !scopes.contains(scope) {
+  for scope in additional {
+    if !scope.is_empty() && !remove.contains(scope) && !scopes.contains(scope) {
       scopes.push(scope)
     }
   }
@@ -276,12 +435,19 @@ async fn Application::device_login(
     code,
     url,
   ) {
-    (self.io.stderr)("Open \{url} and enter the one-time code \{code}\n")
+    (self.io.stderr)("\n! First copy your one-time code: \{code}\n")
     if args.flag("clipboard") {
       (self.io.clipboard)(code)
     }
+    if interactive {
+      ignore(self.prompt("Press Enter to open \{url} in your browser..."))
+    } else {
+      return (self.io.stderr)(
+        "Open this URL to continue in your web browser: \{url}\n",
+      )
+    }
     (self.io.open_url)(url) catch {
-      _ => ()
+      _ => (self.io.stderr)("Please open \{url} in your browser to continue.\n")
     }
   })
 }

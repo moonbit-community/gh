@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "cli/gh/internal/host/process"
 
 import {
@@ -23,6 +23,8 @@ pub async fn open_url(String) -> Unit
 pub async fn remote(@host.Remote, Array[String]) -> Int32
 
 pub async fn shell(String, Array[String]) -> Int32
+
+pub async fn sign_extension(String) -> Unit
 
 pub async fn ssh_config(Array[String]) -> String
 

@@ -1,5 +1,6 @@
 ----
 import {
+  "moonrockz/sigstore@0.25.0",
   "moonbitlang/core/async/fs",
   "moonbitlang/core/async/process",
   "moonbitlang/core/env",
@@ -234,6 +235,8 @@ const OFFLINE =
   #|extension create gh-sample
   #|extension exec sample
   #|extension install invalid
+  #|extension install acme/gh-pr
+  #|extension install acme/sample
   #|extension list
   #|extension remove sample
   #|extension search example
@@ -242,6 +245,12 @@ const OFFLINE =
 
 ///|
 const LOCAL_TOKEN =
+  #|attestation verify file.txt -R acme/widgets --bundle-from-oci
+  #|attestation verify oci://ghcr.io/acme/tool -R acme/widgets --bundle-from-oci --bundle file.txt
+  #|attestation verify file.txt -R acme/widgets -L 1001
+  #|auth login --web
+  #|auth refresh --hostname github.com
+  #|auth logout
   #|pr list --web --json title
   #|pr list --jq .
   #|issue list --template .
@@ -272,6 +281,8 @@ const AGENT =
 
 ///|
 const READ_ONLY =
+  #|auth status --json hosts
+  #|auth status --active
   #|api repos/{owner}/{repo} --jq .full_name
   #|browse -n --actions
   #|browse -n 7 -R cli/cli
@@ -296,9 +307,15 @@ const READ_ONLY =
   #|extension search --owner cli -L 2 --json fullName
   #|discussion list -L 2 --json number,title
   #|discussion view 15162 --json number,title
+  #|attestation trusted-root --verify-only
+  #|attestation verify oci://ghcr.io/github/artifact-attestations-helm-charts/policy-controller:v0.10.0-github9 --owner github --bundle-from-oci --format json
+  #|release verify v2.102.0
+  #|release verify v2.102.0 --format json
   #|release verify v2.102.0 --format json --jq .verificationResult.statement.predicate.tag
   #|release download v2.102.0 -p gh_2.102.0_checksums.txt
   #|attestation download gh_2.102.0_checksums.txt -R cli/cli
+  #|release verify-asset v2.102.0 gh_2.102.0_checksums.txt
+  #|release verify-asset v2.102.0 gh_2.102.0_checksums.txt --format json
   #|release verify-asset v2.102.0 gh_2.102.0_checksums.txt --format json --jq .verificationResult.statement.predicate.tag
   #|label list -L 3 --json name,color
   #|search issues --repo cli/cli --state open -L 3 --json number,title
@@ -323,7 +340,7 @@ fn equivalent(line : String, a : String, b : String) -> Bool {
   if a == b {
     return true
   }
-  if line.contains(" --json ") {
+  if line.contains(" --json ") || line.has_suffix(" --format json") {
     return (@json.parse(a, preserve_number_repr=true) ==
     @json.parse(b, preserve_number_repr=true)) catch {
       _ => false
@@ -509,25 +526,178 @@ async fn main {
   let mut success = 0
   let groups = if live { [READ_ONLY] } else { [OFFLINE, LOCAL_TOKEN, AGENT] }
   let mut total = 0
-  if live {
-    for
-      tmpl in [
+  for
+    tmpl in (if live {
+      [
         "{{printf \"%-6s:%v/%q/%T\" .name .isPrivate .name .name}}", "{{.name | printf \"%s | repo\"}} {{if eq (len .name) 3}}ok{{end}}",
         "{{tablerow \"one\" .name}}{{tablerow \"three\" (truncate 6 \"abcdefghi\")}}{{tablerender}}",
         "{{timefmt \"2006-01-02\" .createdAt}} ({{timeago .createdAt}})", "{{printf \"%03d/%d/%T\" (len .name) 3 2}}",
-        "{{hyperlink \"https://github.com/cli/cli\" .name}}",
-      ] {
-      let args = [
+        "{{hyperlink \"https://github.com/cli/cli\" .name}}", "{{$name := .name}}{{if .isPrivate}}private{{else if eq $name \"cli\"}}{{$name}}{{end}}",
+        "{{range $k, $v := .}}{{$k}}={{$v}} {{end}}", "{{$x := \"\"}}{{with $n := .name}}{{$x = $n}}{{end}}{{$x}} {{printf \"}}\"}}",
+        "{{if and (ge (len .name) 3) (or .name (index .name 99))}}yes{{end}}",
+      ]
+    } else {
+      [
+        "{{.}}", "{{replace \"a\" \"b\" \"aaa\"}} {{printf \"%.2s\" \"hello\"}}",
+        "{{range $i := 5}}{{if eq $i 1}}{{continue}}{{end}}{{if eq $i 4}}{{break}}{{end}}{{$i}}{{end}}",
+        "{{define \"row\"}}{{.}}:{{$}}{{end}}{{template \"row\" \"bar\"}}", "{{block \"title\" (slice \"abcdef\" 1 4)}}{{.}}{{end}}",
+        "{{.missing}}|{{.hosts}}|{{.hosts.none}}", "{{printf \"%T %x %d\" (index \"猫\" 0) (index \"hi\" 1) (index \"hi\" 0)}}",
+        "{{printf \"%08x %.2f %b %X\" 42 1.25 9 \"hi\"}}", "{{printf \"%#x %+06d %o %.2g %.2f\" 42 -2 15 123.45 1.25}}",
+        "{{urlquery \"a /?+\"}} {{html \"<p>&\"}} {{js \"a<b&c\"}}", "{{printf \"%[2]s:%[1]s\" \"a\" \"b\"}}",
+        "{{print 1 2 \"x\" 3 4 true}}", "{{printf \"%.0f %02d %s\" 1.75 -1 \"ok\" 2 false}}",
+      ]
+    }) {
+    let args = if live {
+      [
         "repo", "view", "cli/cli", "--json", "name,isPrivate,createdAt", "--template",
         tmpl,
       ]
-      let original = observe(true, args)
-      let candidate = observe(false, args)
+    } else {
+      ["auth", "status", "--json", "hosts", "--template", tmpl]
+    }
+    let original = observe(true, args)
+    let candidate = observe(false, args)
+    total += 1
+    if original.0 != 0 || original != candidate {
+      failed += 1
+      println("DIFF template " + tmpl)
+    } else {
+      success += 1
+    }
+  }
+  if !live {
+    let style = "{{tablerow (color \"red+b\" \"a\") \"test\"}}{{tablerow (autocolor \"blue\" \"abc\") \"hi\"}}{{tablerender}}"
+    let args = ["auth", "status", "--json", "hosts", "--template", style]
+    for
+      settings in [
+        { "CLICOLOR_FORCE": "1" },
+        { "NO_COLOR": "1" },
+        { "GH_FORCE_TTY": "80" },
+        { "NO_COLOR": "1", "CLICOLOR_FORCE": "1" },
+        { "NO_COLOR": "1", "GH_FORCE_TTY": "80" },
+      ] {
+      for key, value in settings {
+        env[key] = value
+      }
+      let a = observe(true, args)
+      let b = observe(false, args)
+      for key, _ in settings {
+        env.remove(key)
+      }
       total += 1
-      if original.0 != 0 || original != candidate {
-        failed += 1
-        println("DIFF template " + tmpl)
+      if a.0 == 0 && a == b {
+        success += 1
       } else {
+        failed += 1
+        println("DIFF template color " + settings.keys().collect().join(" + "))
+      }
+    }
+  }
+  if !live && @env.get_env_var("GH_REFERENCE_SOURCE") is Some(src) {
+    let data = @fs.realpath(src + "/pkg/cmd/attestation/test/data") + "/"
+    let roots = work + "/trusted_roots.jsonl"
+    // Signed examples must stay reproducible when mirrors are unreachable.
+    @fs.write_text(
+      roots,
+      [
+        @sigstore.public_good_trusted_root_json(),
+        @sigstore.github_trusted_root_json(),
+      ]
+      .map(raw => @json.parse(raw).stringify())
+      .join("\n") +
+      "\n",
+    )
+    let demo = "github_provenance_demo-0.0.12-py3-none-any"
+    let wheel = demo + ".whl"
+    let bundle = demo + "-bundle.jsonl"
+    let repo = "actions/attest-demo"
+    for
+      (artifact, slug, evidence, flags, expected) in [
+        (wheel, repo, bundle, [], 0),
+        (
+          wheel,
+          repo,
+          bundle,
+          ["--signer-workflow", repo + "/.github/workflows/build-python.yml"],
+          0,
+        ),
+        (
+          wheel,
+          repo,
+          bundle,
+          ["--cert-identity-regex", "^https://github.com/actions/"],
+          0,
+        ),
+        (
+          "reusable-workflow-artifact",
+          "malancas/attest-demo",
+          "reusable-workflow-attestation.sigstore.json",
+          ["--signer-repo", "github/artifact-attestations-workflows"],
+          0,
+        ),
+        (wheel, repo, bundle, ["--source-ref", "refs/heads/wrong"], 1),
+        (wheel, repo, bundle, ["--source-digest", "abc"], 1),
+        (wheel, repo, bundle, ["--signer-digest", "abc"], 1),
+        (wheel, repo, bundle, ["--cert-oidc-issuer", "https://example.com"], 1),
+        (wheel, repo, bundle, ["--signer-repo", "other/repo"], 1),
+        (wheel, repo, bundle, ["--cert-identity-regex", "wrong"], 1),
+        (wheel, repo, bundle, ["--no-public-good"], 1),
+        (
+          wheel,
+          repo,
+          bundle,
+          ["--predicate-type", "https://example.com/unknown"],
+          1,
+        ),
+        ("custom-issuer-artifact", repo, bundle, [], 1),
+        (wheel, repo, demo + "-bundle-missing-cert.jsonl", [], 1),
+        (
+          wheel,
+          repo,
+          demo + "-bundle-missing-verification-material.jsonl",
+          [],
+          1,
+        ),
+        (wheel, repo, "sigstoreBundle-invalid-signature.json", [], 1),
+        (
+          "sigstore-js-2.1.0.tgz",
+          "sigstore/sigstore-js",
+          "sigstore-js-2.1.0-bundle.json",
+          [],
+          1,
+        ),
+      ] {
+      let args = [
+        "attestation",
+        "verify",
+        data + artifact,
+        "-R",
+        slug,
+        "--bundle",
+        data + evidence,
+        "--custom-trusted-root",
+        roots,
+        "--format",
+        "json",
+        ..flags,
+      ]
+      let a = run(true, args)
+      let b = run(false, args)
+      total += 1
+      if a.0 != expected ||
+        a.0 != b.0 ||
+        a.2 != b.2 ||
+        !equivalent("attestation verify --format json", a.1, b.1) {
+        failed += 1
+        println(
+          "DIFF attestation " +
+          artifact +
+          " " +
+          evidence +
+          " " +
+          flags.join(" "),
+        )
+      } else if expected == 0 {
         success += 1
       }
     }

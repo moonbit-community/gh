@@ -4,12 +4,25 @@
 priv enum Value {
   Data(Json)
   Integer(Int64)
+  Octet(Byte)
+  Styled(String, String)
+}
+
+///|
+fn Value::integer(self : Value) -> Int64? {
+  match self {
+    Integer(n) => Some(n)
+    Octet(b) => Some(b.to_int().to_int64())
+    _ => None
+  }
 }
 
 ///|
 fn Value::json(self : Value) -> Json {
   match self {
     Data(value) => value
+    Styled(plain, _) => Json::string(plain)
+    Octet(n) => Json(n.to_int())
     Integer(n) => Json::number(n.to_double())
   }
 }
@@ -18,7 +31,7 @@ fn Value::json(self : Value) -> Json {
 priv enum Argument {
   Path(String)
   Literal(Value)
-  Nested(Pipeline)
+  Nested(Pipeline, String)
 }
 
 ///|
@@ -38,7 +51,7 @@ fn tokens(input : StringView) -> Array[String] raise {
       break
     }
     guard rest =~ (
-      re"^(\u{22}(\\.|[^\u{22}\\])*\u{22}|`[^`]*`|[()|]|[^()| \n\t\r\u{22}`]+)" as token
+      re"^(\u{22}(\\.|[^\u{22}\\])*\u{22}|`[^`]*`|\)\.[a-zA-Z0-9_.]+|[()|]|[^()| \n\t\r\u{22}`]+)" as token
     ) else {
       raise Failure("invalid template argument")
     }
@@ -60,13 +73,14 @@ fn pipeline(source : StringView) -> Pipeline raise {
     for ;; {
       let mut name = ""
       let args = []
-      while words.get(pos) is Some(word) && word != "|" && word != ")" {
+      while words.get(pos) is Some(word) && word != "|" && !word.has_prefix(")") {
         pos += 1
         if word == "(" {
-          args.push(Nested(parse_commands(depth + 1)))
-          guard words.get(pos) == Some(")") else {
+          let inner = parse_commands(depth + 1)
+          guard words.get(pos) is Some(stop) && stop.has_prefix(")") else {
             raise Failure("missing template parenthesis")
           }
+          args.push(Nested(inner, stop[1:].to_owned()))
           pos += 1
         } else if word.has_prefix(".") || word.has_prefix("$") {
           args.push(Path(word))
@@ -107,37 +121,110 @@ fn pipeline(source : StringView) -> Pipeline raise {
 }
 
 ///|
-fn Pipeline::eval(self : Pipeline, data : Json, ctx : Render) -> Value raise {
-  let mut prev = None
+priv struct Expression {
+  names : Array[String]
+  assign : Bool
+  pipe : Pipeline
+}
+
+///|
+fn expression(source : StringView, range~ : Bool = false) -> Expression raise {
+  if source =~ (
+      (re"^\$[a-zA-Z_0-9]+([ \n\t\r]*,[ \n\t\r]*\$[a-zA-Z_0-9]+)?" as names) +
+      re"[ \n\t\r]*" +
+      (re":?=" as operator) +
+      (re"(.|\n)*" as value)
+    ) {
+    let names = names.split(",").map(n => n.trim().to_owned()).collect()
+    guard range || names.length() == 1 else {
+      raise Failure("too many declarations")
+    }
+    { names, assign: operator == "=", pipe: pipeline(value), }
+  } else {
+    { names: [], assign: false, pipe: pipeline(source), }
+  }
+}
+
+///|
+fn Render::scope(self : Render, name : String) -> Map[String, Value] raise {
+  for scope in self.scopes.rev_iter() {
+    if scope.contains(name) {
+      return scope
+    }
+  }
+  raise Failure("undefined variable " + name)
+}
+
+///|
+fn Expression::bind(
+  self : Expression,
+  ctx : Render,
+  value : Value,
+  index? : Value,
+) -> Unit raise {
+  for i, name in self.names {
+    let scope = if self.assign {
+      ctx.scope(name)
+    } else {
+      ctx.scopes.last().unwrap()
+    }
+    scope[name] = if i == 0 { index.unwrap_or(value) } else { value }
+  }
+}
+
+///|
+fn Value::fields(self : Value, path : StringView) -> Value raise {
+  let mut item = self
+  for key in path.split(".") {
+    if key.is_empty() {
+      continue
+    }
+    match item {
+      Data(Object(obj)) =>
+        item = Data(obj.get(key.to_owned()).unwrap_or(Json::null()))
+      Data(Null) => return item
+      _ => raise Failure("expected a template object")
+    }
+  }
+  item
+}
+
+///|
+fn Argument::eval(self : Argument, data : Value, ctx : Render) -> Value raise {
+  match self {
+    Path(path) if path.has_prefix("$") => {
+      let (varname, fields) = path.split_once(".").unwrap_or((path[:], ""))
+      let key = varname.to_owned()
+      ctx.scope(key)[key].fields(fields)
+    }
+    Path(path) => data.fields(path[:])
+    Literal(value) => value
+    Nested(pipe, fields) => pipe.eval(data, ctx).fields(fields[:])
+  }
+}
+
+///|
+fn Pipeline::eval(self : Pipeline, data : Value, ctx : Render) -> Value raise {
+  let mut prev : Value? = None
   for (name, args) in self.commands {
-    let values = [
-      for arg in args => {
-        match arg {
-          Path(path) => {
-            let from_root = path.has_prefix("$")
-            let mut item = if from_root { ctx.root } else { data }
-            for key in path.trim_start(chars="$.").split(".") {
-              if key.is_empty() {
-                continue
-              }
-              guard item is Object(obj) else {
-                raise Failure("expected a template object")
-              }
-              item = obj.get(key.to_owned()).unwrap_or(Json::null())
-            }
-            Data(item)
-          }
-          Literal(value) => value
-          Nested(pipe) => pipe.eval(data, ctx)
-        }
-      }
-    ]
-    if prev is Some(value) {
+    let values = []
+    let logic = name is ("and" | "or")
+    for arg in args {
+      let value = arg.eval(data, ctx)
       values.push(value)
+      if logic && truthy(value.json()) == (name == "or") {
+        break
+      }
+    } nobreak {
+      if prev is Some(value) {
+        values.push(value)
+      }
     }
     prev = Some(
       if name.is_empty() {
         values[0]
+      } else if logic && !values.is_empty() {
+        values.last().unwrap()
       } else {
         ctx.call(name, values)
       },

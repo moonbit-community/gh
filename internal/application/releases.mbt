@@ -60,9 +60,14 @@ async fn Context::releases(self : Context, action : String) -> Unit {
     }
     let filter = output_filter(args)
     let (name, asset) = match args.values("paths") {
-      [tag, file] => (Some(tag), Some((self.app.io.read)(file)))
-      [file] => (None, Some((self.app.io.read)(file)))
+      [tag, file] => (Some(tag), Some(file))
+      [file] => (None, Some(file))
       _ => (args.value("tag"), None)
+    }
+    let digest = if asset is Some(path) {
+      Some(@sigstore.ArtifactDigest::of_bytes((self.app.io.read)(path)))
+    } else {
+      None
     }
     let tag = match name {
       Some(tag) => tag
@@ -71,34 +76,71 @@ async fn Context::releases(self : Context, action : String) -> Unit {
           Failure("no release found"),
         )
     }
-    let result = @ops.verify_release(self.client, repo, tag, asset)
-    if args.value("format") is Some(_) {
-      return self.app.json(result, filter)
-    }
-    self.app.io.print(
-      "✓ Verified \{if asset is Some(_) {"asset in release"} else {"release"}} \{tag}\n",
+    let release = @ops.verify_release(
+      self.client,
+      repo,
+      tag,
+      digest,
+      self.app.cache,
     )
-    if asset is None &&
-      result
-      is {
-        "verificationResult": {
-          "statement": { "subject": Array(items), .. },
-          ..
+    if args.value("format") is Some(_) {
+      let cert = signing_certificate(release.bundle)
+      let signer = release.result.claims.subject_names
+        .get(0)
+        .unwrap_or_error(Failure("missing release signer"))
+      let result = verification_output(
+        "",
+        "^" + quote_pattern(signer) + "$",
+        cert,
+        release.result,
+        {},
+        None,
+      )
+      return self.app.json(
+        {
+          "attestation": {
+            "bundle": release.bundle,
+            "bundle_url": "",
+            "initiator": "",
+          },
+          "verificationResult": result,
         },
-        ..
-      } {
-      for item in items {
+        filter,
+      )
+    }
+    let out = StringBuilder()
+    let file = asset
+      .unwrap_or("")
+      .replace_all(old="\\", new="/")
+      .split("/")
+      .last()
+      .unwrap_or("")
+      .to_owned()
+    if digest is Some(hash) {
+      out.write_string("Calculated digest for \{file}: \{hash}\n")
+    }
+    out.write_string(
+      "Resolved tag \{tag} to \{release.reference}\nLoaded attestation from GitHub API\n",
+    )
+    if asset is Some(_) {
+      out.write_string(
+        "\n✓ Verification succeeded! \{file} is present in release \{tag}\n",
+      )
+    } else {
+      out.write_string("✓ Release \{tag} verified!\n\nAssets\n")
+      for item in release.subjects {
         if item
           is {
             "name": String(name),
             "digest": { "sha256": String(hash), .. },
             ..
           } {
-          self.app.io.print(columns([name, "sha256:" + hash]) + "\n")
+          out.write_string(columns([name, "sha256:" + hash]) + "\n")
         }
       }
+      out.write_char('\n')
     }
-    return
+    return self.app.io.print(out.to_string().replace_all(old="\u001b", new=""))
   }
   if action == "list" {
     let order = args.value("order").unwrap_or("desc")

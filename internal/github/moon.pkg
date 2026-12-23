@@ -8,6 +8,8 @@ import {
   "moonbitlang/core/encoding/base64",
   "moonbitlang/core/string",
   "moonbitstack/mooncrypt/hash/sha2",
+  "moonrockz/sigstore",
+  "moonbitstack/moonzip/gzip",
   "moonbitstack/moonmime" @mime,
 }
 

@@ -1,16 +1,32 @@
 ///|
+pub async fn find_release(
+  client : @github.Client,
+  repo : @github.Repository,
+  tag : String?,
+) -> Json? {
+  let base = "repos/\{repo.slug()}/releases"
+  let path = tag.map(t => "tags/" + @http.percent_encode(t)).unwrap_or("latest")
+  let reply = client.send(@http.Request::get(base + "/" + path))
+  if reply.status == 404 {
+    return None
+  }
+  client.check(reply)
+  let result = reply.json()
+  guard result is { "tag_name": String(_), .. } else {
+    raise Failure("invalid GitHub release")
+  }
+  Some(result)
+}
+
+///|
 pub async fn release(
   client : @github.Client,
   repo : @github.Repository,
   tag : String?,
 ) -> Json {
-  let base = "repos/\{repo.slug()}/releases"
-  let path = tag.map(t => "tags/" + @http.percent_encode(t)).unwrap_or("latest")
-  let result = client.request(@http.Request::get(base + "/" + path))
-  guard result is { "tag_name": String(_), .. } else {
-    raise Failure("invalid GitHub release")
-  }
-  result
+  find_release(client, repo, tag).unwrap_or_error(
+    Failure("Not Found (HTTP 404)"),
+  )
 }
 
 ///|
@@ -34,14 +50,7 @@ pub async fn latest_tag(
   client : @github.Client,
   repo : @github.Repository,
 ) -> String? {
-  let result = client.send(
-    @http.Request::get("repos/\{repo.slug()}/releases/latest"),
-  )
-  if result.status == 404 {
-    return None
-  }
-  client.check(result)
-  Some(text(result.json(), "tag_name"))
+  find_release(client, repo, None).map(row => text(row, "tag_name"))
 }
 
 ///|
