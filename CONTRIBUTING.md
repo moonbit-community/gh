@@ -87,8 +87,8 @@ dependency licenses, device login without a client ID and offline trust
 metadata failures. These outputs depend on the implementation or transport.
 The client also identifies its own build and telemetry policy.
 
-Pushes and pull requests run the Wasm checks on Linux x64, Linux ARM64 and
-Windows. Running CI manually from the Actions tab also includes macOS 26.
+Pushes, pull requests and manual runs use the same Wasm checks on
+Ubuntu 24.04 x64, macOS 26 ARM64 and Windows 2025.
 For local macOS acceptance, use the commands above with the official macOS
 binary for your architecture.
 
