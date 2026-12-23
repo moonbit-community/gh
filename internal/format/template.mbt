@@ -14,9 +14,9 @@ priv suberror LoopControl {
 }
 
 ///|
-pub struct Template {
-  priv definitions : Map[String, Array[Part]]
-  priv parts : Array[Part]
+struct Template {
+  definitions : Map[String, Array[Part]]
+  parts : Array[Part]
 }
 
 ///|

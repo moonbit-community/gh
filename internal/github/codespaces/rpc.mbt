@@ -1,10 +1,10 @@
 ///|
 /// One HTTP/2 connection to CodespacesInternal. Only unary operations are used.
 /// Request and response fields follow cli/cli internal/codespaces/rpc/*.proto.
-pub struct Rpc {
-  priv stream : @relay.Stream
-  priv client : @client.H2Client
-  priv mut pending : Bytes
+struct Rpc {
+  stream : @relay.Stream
+  client : @client.H2Client
+  mut pending : Bytes
 }
 
 ///|

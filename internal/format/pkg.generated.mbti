@@ -13,9 +13,7 @@ pub fn styled_text(String, String) -> String
 // Errors
 
 // Types and methods
-pub struct Template {
-  // private fields
-}
+type Template
 pub fn Template::render(Self, @json.Json, escapes? : Bool, color? : Bool) -> String raise
 
 // Type aliases

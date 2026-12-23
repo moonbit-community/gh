@@ -13,9 +13,7 @@ pub fn automatic_key() -> (Bytes, Bytes) raise
 // Errors
 
 // Types and methods
-pub struct Rpc {
-  // private fields
-}
+type Rpc
 pub async fn Rpc::heartbeat(Self) -> Unit
 pub async fn Rpc::jupyter(Self) -> (Int32, (Int32) -> String)
 pub async fn Rpc::rebuild(Self, Bool) -> Unit
