@@ -76,6 +76,7 @@ async fn Application::dispatch(
   }
   let host = @github.hostname(args.value("hostname").unwrap_or(inferred_host))
   if command is Auth {
+    args.validate_fields()
     return self.auth(action, host, args)
   }
   if host != "github.com" &&
@@ -119,6 +120,7 @@ async fn Application::dispatch(
     )
     return 4
   }
+  args.validate_fields()
   if command is Repo && action == "set-default" {
     self.set_default(args, default_host)
     return 0

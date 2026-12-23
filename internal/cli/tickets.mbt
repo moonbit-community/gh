@@ -114,7 +114,7 @@ fn ticket_command(name : String) -> @arg.Command {
     edit.push(@arg.OptionArg("remove-" + key, action=Append))
   }
   let article = if pr { "a pull request" } else { "an issue" }
-  let (flags, options) = arguments(ticket_options(pr), json=true)
+  let (flags, options) = arguments(ticket_options(pr))
   let commands = [
     @arg.Command(
       "status",

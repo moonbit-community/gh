@@ -16,14 +16,20 @@ async test "issue and pull lifecycle targets the right REST resources" {
   let saved = ok({ "html_url": "https://github.com/acme/widgets/issues/7" })
   for (kind, resource) in [("pr", "pulls"), ("issue", "issues")] {
     for (action, state) in [("close", "closed"), ("reopen", "open")] {
-      let r = invoke([kind, action, "7"], replies=[saved])
+      let r = invoke([kind, action, "7"], replies=[
+        ok({ "number": 7, "title": "Example" }),
+        saved,
+      ])
       assert_eq(r.code, 0, msg=r.stderr)
       assert_eq(
         r.requests[0].request.url,
         "https://api.github.com/repos/acme/widgets/" + resource + "/7",
       )
-      assert_eq(r.requests[0].request.meth.to_string(), "PATCH")
-      assert_eq(r.body(0), { "state": Json::string(state) })
+      assert_eq(r.requests[1].request.meth.to_string(), "PATCH")
+      assert_eq(r.body(1), { "state": Json::string(state) })
+      let verb = if action == "close" { "Closed" } else { "Reopened" }
+      let noun = if kind == "issue" { "issue" } else { "pull request" }
+      assert_eq(r.stderr, "✓ \{verb} \{noun} acme/widgets#7 (Example)\n")
     }
     for (action, verb) in [("lock", "PUT"), ("unlock", "DELETE")] {
       let r = invoke([kind, action, "7"], replies=[ok(null)])
@@ -372,6 +378,20 @@ async test "release operations keep release IDs, asset IDs and upload origins se
     "https://uploads.github.com/repos/acme/widgets/releases/8/assets?name=new&label=label",
   )
   assert_eq(upload.requests[1].body, Some(b"content"))
+  assert_eq(
+    upload.requests[1].request.headers.get("Content-Type"),
+    Some("application/octet-stream"),
+  )
+  let note = invoke(
+    argv("release upload v1 notes.txt"),
+    files={ "notes.txt": b"notes" },
+    replies=[release, ok({})],
+  )
+  assert_eq(note.code, 0, msg=note.stderr)
+  assert_eq(
+    note.requests[1].request.headers.get("Content-Type"),
+    Some("text/plain"),
+  )
   let download = invoke(
     argv("release download v1 -p old -O - -R acme/widgets"),
     env={},
@@ -452,4 +472,42 @@ async test "status scopes, branch rule queries and final workflow outcome" {
     assert_eq(r.code, code, msg=r.stderr)
     assert_true(r.requests[1].request.url.contains("/runs/7/jobs"))
   }
+}
+
+///|
+async test "duplicate transitions do not post or mutate a closed pull request" {
+  let closed = ok({ "number": 7, "state": "closed", "title": "Example" })
+  let issue = invoke(["issue", "close", "7", "--comment", "Again"], replies=[
+    closed,
+  ])
+  assert_eq(issue.code, 0)
+  assert_eq(issue.requests.length(), 1)
+  assert_eq(
+    issue.stderr,
+    "! Issue acme/widgets#7 (Example) is already closed\n",
+  )
+  let merged = invoke(["pr", "reopen", "7"], replies=[
+    ok({
+      "number": 7,
+      "state": "closed",
+      "merged_at": "2025-03-31",
+      "title": "Merged",
+    }),
+  ])
+  assert_eq(merged.code, 1)
+  assert_eq(
+    merged.stderr,
+    "✗ Pull request acme/widgets#7 (Merged) can't be reopened because it was already merged\n",
+  )
+  let ready = invoke(["pr", "ready", "7"], replies=[closed])
+  assert_eq(ready.code, 1)
+  assert_true(ready.stderr.contains("is closed"))
+  let undo = invoke(["pr", "ready", "7", "--undo"], replies=[
+    ok({ "number": 7, "title": "Draft", "draft": true, "state": "open" }),
+  ])
+  assert_eq(undo.code, 0, msg=undo.stderr)
+  assert_eq(
+    undo.stderr,
+    "! Pull request acme/widgets#7 is already \"in draft\"\n",
+  )
 }

@@ -114,20 +114,34 @@ pub fn parse(
       "\n\n",
     )
   }
-  let command_path = path
-    .iter()
-    .take_while(s => !s.has_prefix("-"))
-    .collect()
-    .join(" ")
   let (tokens, switches) = boolean_assignments(args)
   match parser.parse_outcome(argv=tokens) {
-    Help(text) => Display(command_manual(command_path).unwrap_or(text + "\n"))
+    Help(text) =>
+      Display(command_manual(usage_path(path)).unwrap_or(text + "\n"))
     Version(text) => Display(text + "\n")
     Failed(err) => {
+      let command_path = usage_path(path)
       if args is ["api"] {
         return Invalid("accepts 1 arg(s), received 0\n")
       }
       let reason = err.to_string()
+      if reason.has_prefix("error: a value is required for '--json'") &&
+        json_fields(command_path) is Some(fields) {
+        return Invalid(
+          "Specify one or more comma-separated fields for `--json`:\n  " +
+          fields.join("\n  ") +
+          "\n",
+        )
+      }
+      if reason.contains("requires at least 1 values but only 0 were provided") &&
+        command_path
+        is ("issue view"
+        | "discussion view"
+        | "repo autolink view"
+        | "repo read-file"
+        | "variable get") {
+        return Invalid("accepts 1 arg(s), received 0\n")
+      }
       if reason =~ (
           re"^error: unexpected argument '" +
           (re"-[^']+" as flag) +
@@ -194,7 +208,18 @@ pub fn parse(
       } else {
         matches.values.get("repo").bind(v => v.last())
       }
-      Arguments::{ command, action, nested, matches, repository, full_help, }.outcome()
+      let path = [
+        for s in [group, action, nested] if !s.is_empty() => s
+      ].join(" ")
+      Arguments::{
+        command,
+        action,
+        nested,
+        matches,
+        repository,
+        full_help,
+        path,
+      }.outcome()
     }
   }
 }
@@ -246,6 +271,29 @@ fn boolean_assignments(
 }
 
 ///|
+fn usage_path(args : ArrayView[String]) -> String {
+  let names = []
+  for word in args {
+    if word.has_prefix("-") || names.length() == 3 {
+      break
+    }
+    names.push(
+      match word {
+        "ls" => "list"
+        "rs" if names.is_empty() => "ruleset"
+        "co" if names.is_empty() => return "pr checkout"
+        _ => word
+      },
+    )
+    let name = names.join(" ")
+    if synopsis(name) is Some(_) {
+      return name
+    }
+  }
+  names.join(" ")
+}
+
+///|
 fn flag_error(
   message : String,
   path : String,
@@ -255,12 +303,15 @@ fn flag_error(
   if full_help && command_manual(path) is Some(manual) {
     return message + "\n\n" + manual
   }
-  match path {
-    "api" => usage_text(message, "api <endpoint>", api_options)
-    "pr list" | "pr ls" => usage_text(message, "pr list", ticket_options(true))
-    "issue list" | "issue ls" =>
-      usage_text(message, "issue list", ticket_options(false))
-    _ => message + "\n\n" + fallback
+  let message = match path {
+    "repo clone" | "gist clone" =>
+      message + "\nSeparate git clone flags with '--'."
+    "repo fork" => message + "\nSeparate git clone flags with `--`."
+    _ => message
+  }
+  match synopsis(path) {
+    Some((syntax, opts)) => usage_text(message, syntax, opts, flags=false)
+    None => message + "\n\n" + fallback
   }
 }
 
@@ -284,9 +335,11 @@ fn usage_text(
   "\n\nUsage:  gh " +
   path +
   (if flags { " [flags]" } else { "" }) +
-  "\n\nFlags:\n" +
-  option_help(spec) +
-  "\n  \n"
+  (if spec.is_empty() {
+    "\n"
+  } else {
+    "\n\nFlags:\n" + option_help(spec) + "\n  \n"
+  })
 }
 
 ///|
@@ -302,6 +355,12 @@ fn command_names(argv : ArrayView[String]) -> ArrayView[String] {
     _ => name
   }
   let sub = argv.get(start + 1)
+  if canonical == "copilot" &&
+    start == 0 &&
+    sub is Some(s) &&
+    !(s is ("--help" | "-h" | "--" | "--remove")) {
+    return ["copilot", "--", ..argv[1:]][:]
+  }
   let verb = match (canonical, sub) {
     ("extension", Some("uninstall")) => Some("remove")
     ("skill", Some("show")) => Some("preview")

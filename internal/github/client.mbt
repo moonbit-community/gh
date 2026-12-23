@@ -92,6 +92,18 @@ fn Client::error_detail(self : Client, reply : Reply) -> String {
 }
 
 ///|
+/// Only pass resource paths with credential-free parameters here. Arbitrary
+/// user API queries and signed download locations must never be echoed.
+pub fn Client::http_error(
+  self : Client,
+  path : String,
+  reply : Reply,
+) -> String raise {
+  let url = self.redact(self.resolve(path))
+  "HTTP \{reply.status}: \{self.error_detail(reply)} (\{url})"
+}
+
+///|
 pub fn Client::check(
   self : Client,
   reply : Reply,

@@ -1,14 +1,10 @@
 ///|
-/// Codespaces selection uses fixed, credential-free query parameters. Only
-/// include the request URL for these calls, never arbitrary API requests.
 pub fn Client::codespace_error(
   self : Client,
   path : String,
   reply : Reply,
 ) -> String raise {
-  let url = self.resolve(path)
-  let detail = self.error_detail(reply)
-  let message = "HTTP \{reply.status}: \{detail} (\{self.redact(url)})"
+  let message = self.http_error(path, reply)
   let granted = reply.headers.get("X-OAuth-Scopes").unwrap_or("")
   let accepted = reply.headers.get("X-Accepted-OAuth-Scopes").unwrap_or("")
   fn has_scope(scopes : String) -> Bool {

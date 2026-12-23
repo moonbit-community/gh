@@ -11,6 +11,10 @@ injected streams as results arrive.
 1. Declare the arguments in `internal/cli`. The registry in `command.mbt`
    supplies parser definitions, completion and the typed command used for
    dispatch. Parsing has no filesystem, Git or network dependencies.
+   Keep the short usage text and exportable field names in `usage.mbt`
+   and `json_fields.mbt` aligned with the command. The wording comes from
+   [gh 2.102.0](https://github.com/cli/cli/tree/v2.102.0/pkg/cmd)
+   under [MIT](LICENSE.gh.txt).
 2. Select repository scope and dispatch in `internal/application/dispatch.mbt`.
    Keep local actions independent of authentication. Add command behavior
    beside other commands in the same group.
@@ -51,6 +55,7 @@ moon fmt
 moon fmt --check
 moon fmt --check tests/wasm_contract.mbtx
 moon fmt --check tests/compare.mbtx
+moon fmt --check tests/compare_writes.mbtx
 ```
 
 Review the generated interfaces when changing package boundaries. Use
@@ -90,6 +95,32 @@ read-only checks against public repositories. The script also compares a
 downloaded asset and verifies its signed release. It logs retries for
 transport errors. Rapidly changing lists can differ between requests.
 
+Run `GH_COMPARE_LEAVES=1 moonx tests/compare.mbtx` to enumerate the
+reference command tree and compare argument errors on every leaf.
+The suite also exercises four invalid invocations on each path that
+offers JSON field selection. Some commands check positional arguments
+before examining the field names. No credentials are needed.
+
+### Write comparisons
+
+Use a newly initialized, disposable **private** repository owned by
+the signed-in account. It needs a commit on `main`, default labels, issues,
+squash merging and Actions enabled. Use a token that can manage the test
+repository, including its workflows, repository variables and secrets.
+
+```sh
+GH_WRITE_REPO=OWNER/gh-wasm-audit-NAME moonx tests/compare_writes.mbtx
+```
+
+The script needs `GH_REFERENCE` and `GH_TOKEN`. It checks the owner, name,
+visibility and branch before writing. Both clients create separate test
+objects. The script compares exit status and both streams after normalizing
+generated names and IDs. It also checks remote state and downloaded bytes.
+Set `GH_WRITE_GROUP` to `issues`, `pulls`, `resources`, `releases` or
+`workflow` to run one group. The dispatch workflow skips its only job.
+Delete the repository afterwards. It retains commits, branches, merged
+pull requests and a changed description.
+
 ## Integration boundaries
 
 - Codespace management uses GitHub REST. The [Dev Tunnels service](https://learn.microsoft.com/azure/developer/dev-tunnels/security)
@@ -106,6 +137,13 @@ transport errors. Rapidly changing lists can differ between requests.
   on port 16634. System OpenSSH handles terminal sessions, copying and log
   commands over forwarded loopback ports. The CLI generates an Ed25519
   identity in OpenSSH format when it cannot find a usable pair.
+- JSON templates implement a subset of [Go templates](https://pkg.go.dev/text/template)
+  and [gh formatting functions](https://cli.github.com/manual/gh_help_formatting).
+  The evaluator handles nested JSON, blocks, pipelines, common `printf` verbs
+  and noninteractive table output. MoonLogQL templates consume string labels
+  and a log line. Standalone printf commands do not expose a typed template
+  evaluator. The CLI uses MoonDate for calendar conversion and MoonUCD for
+  terminal cell widths.
 - Attestation verification uses Sigstore with SHA-256 file digests.
   `trusted-root` reads the bundled roots. It does not refresh TUF metadata
   or fetch OCI attestations.

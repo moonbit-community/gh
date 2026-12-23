@@ -22,7 +22,6 @@ fn option(
 ///|
 fn arguments(
   spec : Array[OptionSpec],
-  json~ : Bool = false,
 ) -> (Array[@arg.FlagArg], Array[@arg.OptionArg]) {
   let flags = []
   let options = []
@@ -31,19 +30,11 @@ fn arguments(
     if opt.value is None {
       flags.push(@arg.FlagArg(name, short?, about~))
     } else {
-      let requires = if json && name is ("jq" | "template") {
-        ["json"]
-      } else {
-        []
-      }
-      let conflicts = if json && name == "template" { ["jq"] } else { [] }
       options.push(
         @arg.OptionArg(
           name,
           short?,
           about~,
-          requires~,
-          conflicts_with=conflicts,
           action=if opt.repeat { Append } else { Set },
         ),
       )

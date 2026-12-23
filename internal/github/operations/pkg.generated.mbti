@@ -42,7 +42,7 @@ pub async fn discussion(@github.Client, @github.Repository, Int32, comments? : I
 
 pub async fn discussions(@github.Client, @github.Repository, Int32, state~ : String, category? : String, author? : String, answered~ : Bool, after? : String, sort~ : String, order~ : String, labels~ : Array[String], search? : String) -> Connection
 
-pub async fn dispatch_workflow(@github.Client, @github.Repository, String, String, @json.Json) -> Unit
+pub async fn dispatch_workflow(@github.Client, @github.Repository, String, String, @json.Json) -> String?
 
 pub fn field(@json.Json, String) -> @json.Json
 
@@ -68,7 +68,7 @@ pub async fn project_rows(@github.Client, @json.Json, Int32, fields~ : Bool, fil
 
 pub async fn projects(@github.Client, String, Int32, closed~ : Bool) -> Array[@json.Json]
 
-pub async fn ready(@github.Client, @github.Repository, Int32, undo~ : Bool) -> Unit
+pub async fn ready(@github.Client, @json.Json, undo~ : Bool) -> Unit
 
 pub async fn relate(@github.Client, @github.Repository, Int32, String, Array[String], remove~ : Bool) -> Unit
 
@@ -133,7 +133,7 @@ pub(all) enum RunAction {
   RerunJob(debug~ : Bool)
   Delete
 }
-pub async fn RunAction::execute(Self, @github.Client, @github.Repository, String) -> Unit
+pub fn RunAction::request(Self, @github.Repository, String) -> @mttp_core.Request
 
 #derive(Eq)
 pub(all) enum Ticket {
@@ -154,7 +154,7 @@ pub(all) enum TicketChange {
   Transfer(@github.Repository)
   UpdateBranch(rebase~ : Bool)
 }
-pub async fn TicketChange::apply(Self, @github.Client, @github.Repository, Int32) -> Unit
+pub async fn TicketChange::apply(Self, @github.Client, @github.Repository, @json.Json) -> Unit
 
 // Type aliases
 

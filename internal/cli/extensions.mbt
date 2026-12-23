@@ -62,7 +62,7 @@ fn extension_command(name : String) -> @arg.Command {
 ///|
 fn skill_command(name : String) -> @arg.Command {
   let (publish_flags, publish) = arguments(publish_options)
-  let (_, search) = arguments(skill_search_options, json=true)
+  let (_, search) = arguments(skill_search_options)
   let dir = @arg.OptionArg("dir")
   let scope = [dir, @arg.OptionArg("scope"), @arg.OptionArg("agent")]
   let hidden = @arg.FlagArg("allow-hidden-dirs")

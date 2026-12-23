@@ -16,11 +16,13 @@ import {
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/encoding/base64",
   "moonrockz/sigstore",
+  "moonbitstack/mooncrypt/asn1",
   "moonbit-community/yaml",
   "moonbitlang/core/int",
   "moonbitlang/core/string",
   "moonbitlang/core/env",
   "moonbitstack/moondate" @date,
+  "moonbitstack/moondate/zone",
   "moonbitlang/core/json",
   "moonbitlang/regexp",
 }

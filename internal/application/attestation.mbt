@@ -40,11 +40,16 @@ async fn Context::attestations(self : Context, action : String) -> Unit {
   } else {
     raise Failure("specify --owner or --repo")
   }
-  let bundles = []
+  let bundles : Array[(Json, String, String)] = []
   if args.value("bundle") is Some(path) {
-    for raw in @utf8.decode((io.read)(path)).split("\n") {
-      if !raw.trim().is_empty() {
-        bundles.push(@json.parse(raw))
+    let content = @utf8.decode((io.read)(path))
+    if path.has_suffix(".json") {
+      bundles.push((@json.parse(content), "", ""))
+    } else {
+      for raw in content.split("\n") {
+        if !raw.trim().is_empty() {
+          bundles.push((@json.parse(raw), "", ""))
+        }
       }
     }
   } else {
@@ -61,7 +66,13 @@ async fn Context::attestations(self : Context, action : String) -> Unit {
       envelope="attestations",
     )
     for item in items {
-      bundles.push(@ops.attestation_bundle(self.client, item))
+      bundles.push(
+        (
+          @ops.attestation_bundle(self.client, item),
+          @ops.text(item, "bundle_url"),
+          @ops.text(item, "initiator"),
+        ),
+      )
     }
   }
   guard !bundles.is_empty() else { raise Failure("no attestations found") }
@@ -73,48 +84,133 @@ async fn Context::attestations(self : Context, action : String) -> Unit {
         new=if @async.platform is Windows { "-" } else { ":" },
       ) +
       ".jsonl"
-    let text = bundles.map(b => b.stringify() + "\n").join("")
+    let text = bundles.map(b => b.0.stringify() + "\n").join("")
     (io.write)(name, @utf8.encode(text), false)
-    return (io.stderr)(
-      "Downloaded \{bundles.length()} attestation(s) to \{name}\n",
+    return io.print(
+      "Wrote attestations to file \{name}.\nAny previous content has been overwritten\n\nThe trusted metadata is now available at \{name}\n",
     )
   }
   guard args.value("format") is (None | Some("json")) else {
     raise Failure("expected --format json")
   }
-  let roots = if args.value("custom-trusted-root") is Some(path) {
-    let roots = []
-    for line in @utf8.decode((io.read)(path)).split("\n") {
-      if !line.trim().is_empty() {
-        roots.push(@sigstore.TrustedRoot::parse(line))
+  let roots = []
+  let logs : Map[String, String] = Map([])
+  fn add_root(raw : StringView) -> Unit raise {
+    roots.push(@sigstore.TrustedRoot::parse(raw))
+    if @json.parse(raw) is { "tlogs": Array(items), .. } {
+      for item in items {
+        if item
+          is {
+            "baseUrl": String(url),
+            "logId": { "keyId": String(key), .. },
+            ..
+          } {
+          logs[key] = url
+        }
       }
     }
-    guard !roots.is_empty() else { raise Failure("empty trusted root") }
-    @sigstore.TrustedRoot::combine(roots)
-  } else if args.flag("no-public-good") {
-    @sigstore.TrustedRoot::github()
+  }
+  if args.value("custom-trusted-root") is Some(path) {
+    for line in @utf8.decode((io.read)(path)).split("\n") {
+      if !line.trim().is_empty() {
+        add_root(line)
+      }
+    }
   } else {
-    @sigstore.TrustedRoot::github_attestations()
+    add_root(@sigstore.github_trusted_root_json())
+    if !args.flag("no-public-good") {
+      add_root(@sigstore.public_good_trusted_root_json())
+    }
+  }
+  guard !roots.is_empty() else { raise Failure("empty trusted root") }
+  let trust = @sigstore.TrustedRoot::combine(roots)
+  let signers = [
+    "cert-identity", "cert-identity-regex", "signer-repo", "signer-workflow",
+  ].filter(key => args.value(key) is Some(_))
+  guard signers.length() <= 1 else {
+    raise Diagnostic(
+      "if any flags in the group [cert-identity cert-identity-regex signer-repo signer-workflow] are set none of the others can be; [" +
+      signers.join(" ") +
+      "] were all set",
+    )
   }
   let verified = []
-  for bundle in bundles {
-    let statement = verify_artifact(args, bundle, source, digest, roots) catch {
-      _ => continue
+  let predicate = args
+    .value("predicate-type")
+    .unwrap_or("https://slsa.dev/provenance/v1")
+  let mut mismatched = 0
+  let mut rejection = None
+  for (bundle, url, initiator) in bundles {
+    // Classify unrelated predicates for diagnostics only. An unverified
+    // statement can never satisfy a policy.
+    if (bundle_statement(bundle) catch { _ => Json::null() })
+      is { "predicateType": String(got), .. } &&
+      got != predicate {
+      mismatched += 1
+      continue
+    }
+    let cert = signing_certificate(bundle) catch { _ => continue }
+    let result = verify_artifact(
+      args, bundle, source, digest, trust, predicate, cert,
+    ) catch {
+      Diagnostic(reason) => {
+        rejection = Some(reason)
+        continue
+      }
+      _ => {
+        if cert.issuer is ("sigstore.dev" | "GitHub, Inc.") {
+          rejection = Some("\nError: verifying with issuer \"\{cert.issuer}\"")
+        }
+        continue
+      }
+    }
+    let local_zone = if result.times.any(t => t.source is Log(..)) {
+      let tz = (io.env)("TZ").unwrap_or("")
+      let path = if tz.is_empty() {
+        "/etc/localtime"
+      } else if tz =~ re"^[a-zA-Z0-9_+\-/]+$" && !tz.has_prefix("/") {
+        "/usr/share/zoneinfo/" + tz
+      } else {
+        ""
+      }
+      if path.is_empty() {
+        None
+      } else {
+        Some(@zone.Tz::parse((io.read)(path))) catch {
+          _ => None
+        }
+      }
+    } else {
+      None
     }
     verified.push(
       (
         {
-          "attestation": { "bundle": bundle },
-          "verificationResult": { "statement": statement },
+          "attestation": {
+            "bundle": bundle,
+            "bundle_url": Json::string(url),
+            "initiator": Json::string(initiator),
+          },
+          "verificationResult": verification_output(
+            args, source, cert, result, logs, local_zone,
+          ),
         } : Json),
     )
   }
+  if mismatched == bundles.length() {
+    raise Diagnostic(
+      "\nError: no attestations found with predicate type: " + predicate,
+    )
+  }
   guard !verified.is_empty() else {
+    if rejection is Some(reason) {
+      raise Diagnostic(reason)
+    }
     raise Failure("no verified attestation matched the requested policy")
   }
   if args.value("format") == Some("json") {
     self.app.json(Json::array(verified), output_filter(args))
-  } else {
+  } else if (io.terminal)(2) {
     (io.stderr)("✓ Verification succeeded!\n")
   }
 }
@@ -128,7 +224,9 @@ fn verify_artifact(
   source : String,
   digest : @sigstore.ArtifactDigest,
   roots : @sigstore.TrustedRoot,
-) -> Json raise {
+  predicate : String,
+  cert : SigningCertificate,
+) -> @sigstore.VerifiedBundle raise {
   let issuer = args
     .value("cert-oidc-issuer")
     .map(s => @sigstore.Issuer::parse(s))
@@ -138,12 +236,21 @@ fn verify_artifact(
       @sigstore.SubjectName::parse(identity),
       issuer~,
     )
+  } else if args.value("signer-repo") is Some(_) ||
+    args.value("cert-identity-regex") is Some(_) {
+    // A reusable workflow may have a different signer from its source.
+    // Pin the candidate SAN for Sigstore and check the requested signer
+    // against verified claims below.
+    let candidate = cert.uri.unwrap_or_error(Failure("missing signer URI"))
+    @sigstore.Policy::subject_name(
+      @sigstore.SubjectName::parse(candidate),
+      issuer~,
+    )
   } else {
     let workflow = if args.value("signer-workflow") is Some(w) {
       w
     } else {
-      let payload = @ops.text(@ops.field(bundle, "dsseEnvelope"), "payload")
-      guard @json.parse(@utf8.decode(@base64.decode(payload)))
+      guard bundle_statement(bundle)
         is {
           "predicate": {
             "buildDefinition": {
@@ -198,19 +305,25 @@ fn verify_artifact(
   if args.value("source-ref") is Some(branch) {
     policy = policy.source_ref(@sigstore.GitRef::parse(branch))
   }
-  policy = policy.predicate_type(
-    @sigstore.PredicateType::parse(
-      args.value("predicate-type").unwrap_or("https://slsa.dev/provenance/v1"),
-    ),
-  )
+  policy = policy.predicate_type(@sigstore.PredicateType::parse(predicate))
   let signed = @sigstore.Bundle::parse(bundle.stringify())
   let now = @sigstore.Instant::from_unix_seconds(
     @env.now().reinterpret_as_int64() / 1000L,
   )
-  guard @sigstore.verify(signed, digest, roots, policy, now~)
-    is Verified(result) &&
-    result.statement is Some(statement) else {
-    raise Failure("signature or policy mismatch")
+  let result = match @sigstore.verify(signed, digest, roots, policy, now~) {
+    Verified(result) if result.statement is Some(_) => result
+    Rejected(
+      Invalid(
+        Policy(
+          [ClaimMismatch(claim=SourceRef, expected~, actual=Some(actual)), ..],
+        ),
+      ),
+    ) =>
+      raise Diagnostic(
+        "\nError: expected SourceRepositoryRef to be \{expected}, got \{actual}",
+      )
+    Rejected(err) => raise Failure(err.message())
+    _ => raise Failure("missing verified statement")
   }
   let c = result.claims
   for
@@ -222,22 +335,25 @@ fn verify_artifact(
       raise Failure("digest mismatch")
     }
   }
-  if args.value("signer-repo") is Some(repo) {
-    guard c.subject_names.any(s => {
-      s.has_prefix("https://github.com/" + repo + "/.github/workflows/")
-    }) else {
-      raise Failure("signer mismatch")
-    }
-  }
-  if args.value("signer-workflow") is Some(_) &&
-    args.value("cert-identity") is Some(_) {
-    raise Failure("conflicting signer restrictions")
-  }
   if args.value("cert-identity-regex") is Some(pattern) {
     let regex = @regexp.compile(pattern)
     guard c.subject_names.any(s => regex.match_(s) is Some(_)) else {
       raise Failure("certificate identity mismatch")
     }
   }
-  @json.parse(@utf8.decode(statement.payload))
+  if ["cert-identity", "cert-identity-regex", "signer-workflow"].all(key => {
+      args.value(key) is None
+    }) {
+    let prefix = signer_prefix(args, source).to_lower()
+    guard c.subject_names.any(name => name.to_lower().has_prefix(prefix)) else {
+      raise Failure("signer mismatch")
+    }
+  }
+  result
+}
+
+///|
+fn bundle_statement(bundle : Json) -> Json raise {
+  let payload = @ops.text(@ops.field(bundle, "dsseEnvelope"), "payload")
+  @json.parse(@utf8.decode(@base64.decode(payload)))
 }

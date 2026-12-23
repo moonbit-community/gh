@@ -32,7 +32,13 @@ async fn Application::copilot(
       "copilot"
     },
     args.values("args"),
-  )
+  ) catch {
+    Failure("could not start copilot") => {
+      (self.io.stderr)("! Copilot CLI not installed")
+      1
+    }
+    err => raise err
+  }
 }
 
 ///|
@@ -113,7 +119,9 @@ async fn Context::extensions(self : Context, action : String) -> Unit {
     let name = args.required("name")
     let code = self.app
       .run_extension(name, args.values("args"))
-      .unwrap_or_error(Failure("extension not installed: " + name))
+      .unwrap_or_error(
+        Diagnostic("extension " + Json::string(name).stringify() + " not found"),
+      )
     raise Exit(code)
   }
   if action == "create" {

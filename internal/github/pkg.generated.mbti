@@ -34,6 +34,7 @@ pub async fn Client::device_login(Self, String, Array[String], async (String, St
 pub async fn Client::download(Self, String, binary? : Bool) -> Bytes
 pub async fn Client::forward_port(Self, @json.Json, Int32, internal~ : Bool) -> Unit
 pub async fn Client::graphql(Self, String, @json.Json) -> @json.Json
+pub fn Client::http_error(Self, String, Reply) -> String raise
 pub async fn Client::public_download(Self, String) -> Reply
 pub fn Client::redact(Self, String) -> String
 pub async fn Client::relay_endpoint(Self, @json.Json) -> Endpoint
