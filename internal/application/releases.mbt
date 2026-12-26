@@ -15,10 +15,20 @@ fn release_fields(row : Json) -> Json {
   if row is { "assets": Array(assets), .. } {
     fields["assets"] = Json::array(
       assets.map(fn(asset) {
-        let fields = common_fields(asset)
-        fields["url"] = @ops.field(asset, "browser_download_url")
-        fields["apiUrl"] = @ops.field(asset, "url")
-        Json::object(fields)
+        {
+          "id": @ops.field(asset, "node_id"),
+          "apiUrl": @ops.field(asset, "url"),
+          "url": @ops.field(asset, "browser_download_url"),
+          "contentType": @ops.field(asset, "content_type"),
+          "createdAt": @ops.field(asset, "created_at"),
+          "updatedAt": @ops.field(asset, "updated_at"),
+          "downloadCount": @ops.field(asset, "download_count"),
+          "digest": Json::string(@ops.text(asset, "digest")),
+          "label": Json::string(@ops.text(asset, "label")),
+          "name": @ops.field(asset, "name"),
+          "size": @ops.field(asset, "size"),
+          "state": @ops.field(asset, "state"),
+        }
       }),
     )
   }
@@ -320,14 +330,49 @@ async fn Context::releases(self : Context, action : String) -> Unit {
     fields["body"] = Json::string(prefix + notes)
     fields.remove("generate_release_notes")
   }
-  self.app.io.print(
-    @ops.update_release(
-      self.client,
-      repo,
-      tag,
-      fields,
-      create=action == "create",
-    ) +
-    "\n",
+  let uploads = self.uploads()
+  let publish = !uploads.is_empty() && !args.flag("draft")
+  let publication : Map[String, Json] = { "draft": false }
+  if publish {
+    fields["draft"] = true
+    for key in ["make_latest", "discussion_category_name"] {
+      if fields.get(key) is Some(value) {
+        publication[key] = value
+        fields.remove(key)
+      }
+    }
+  }
+  let receipt = @ops.update_release(
+    self.client,
+    repo,
+    tag,
+    fields,
+    create=action == "create",
   )
+  let url = @ops.url(receipt)
+  if !uploads.is_empty() {
+    let id = @ops.text(receipt, "id")
+    guard id =~ re"^[1-9][0-9]*$" && receipt is { "draft": true, .. } else {
+      raise Failure("could not verify release draft, check " + url)
+    }
+    for { name, data, label, } in uploads {
+      self.client.upload_asset(repo, id, name, data, label?) catch {
+        _ => raise Failure("could not upload \{name} to draft \{url}")
+      }
+    }
+    if publish {
+      let result = self.client.request(
+        @http.Request::patch("repos/\{repo.slug()}/releases/\{id}").body_json(
+          Json::object(publication),
+        ),
+      ) catch {
+        _ => raise Failure("could not confirm publication, check \{url}")
+      }
+      guard result is { "draft": false, .. } && @ops.text(result, "id") == id else {
+        raise Failure("could not confirm publication, check " + url)
+      }
+      return self.app.io.print(@ops.url(result) + "\n")
+    }
+  }
+  self.app.io.print(url + "\n")
 }

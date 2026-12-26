@@ -1,9 +1,6 @@
 ///|
-fn ticket_url(args : Matches, command : Command) -> (String, String)? raise {
-  guard args.values.get("number").bind(ns => ns.last()) is Some(text) &&
-    text.strip_prefix("https://") is Some(path) else {
-    return None
-  }
+fn ticket_url(text : String, command : Command) -> (String, String)? raise {
+  guard text.strip_prefix("https://") is Some(path) else { return None }
   let path = path.before("#").unwrap_or(path)
   guard path.trim_end(chars="/").split("/").collect()
     is [host, owner, repo, kind, n] &&

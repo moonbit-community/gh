@@ -47,7 +47,6 @@ async fn Context::status(self : Context) -> Unit {
         state="open",
         head=branch,
         filters=[],
-        draft=false,
       )
       if self.ticket_rows(Pull, rows) is [pull, ..] {
         payload["currentBranch"] = select_fields(pull, keys)

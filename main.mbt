@@ -33,6 +33,7 @@ async fn main {
       read: @host_wasm.read,
       directory: @host_wasm.create_directory,
       write: @host_wasm.write,
+      write_stream: @host_wasm.write_stream,
       stdout: bytes => @stdio.stdout.write(bytes),
       stderr: text => @stdio.stderr.write(@utf8.encode(text)),
     },

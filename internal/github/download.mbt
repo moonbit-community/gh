@@ -5,14 +5,17 @@ pub async fn Client::download(
   self : Client,
   endpoint : String,
   binary~ : Bool = false,
+  write? : async (Bytes) -> Unit,
 ) -> Bytes {
-  let get = @http.Request::get(endpoint)
-  let mut reply = self.send(
+  let get = @http.Request::get(self.resolve(endpoint))
+  let mut reply = self.exchange(
     if binary {
       get.header("Accept", "application/octet-stream")
     } else {
       get
     },
+    authenticated=true,
+    write?,
   )
   for _ in 0..<3 {
     if !(reply.status is (301 | 302 | 303 | 307 | 308)) {
@@ -21,7 +24,7 @@ pub async fn Client::download(
     guard reply.headers.get("Location") is Some(location) else {
       raise Failure("missing download URL")
     }
-    reply = self.public_download(location, binary~)
+    reply = self.public_download(location, binary~, write?)
   }
   self.check(reply)
   reply.bytes
@@ -32,6 +35,7 @@ pub async fn Client::public_download(
   self : Client,
   location : String,
   binary~ : Bool = false,
+  write? : async (Bytes) -> Unit,
 ) -> Reply {
   let target = @http.Url::parse(location) catch {
     _ => raise Failure("invalid download URL")
@@ -56,6 +60,7 @@ pub async fn Client::public_download(
       request
     },
     authenticated=false,
+    write?,
   )
 }
 

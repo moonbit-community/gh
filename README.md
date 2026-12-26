@@ -54,6 +54,35 @@ Use the arrow keys or type to filter menu choices. Press Esc to cancel.
 Set `GH_PROMPT_DISABLED=1` in scripts. In a terminal, `issue create` and
 `pr create` can prompt for missing fields and open your editor before submission.
 
+## Branches and scripts
+
+`repo sync` checks the working tree before updating the current branch.
+Save staged, unstaged and untracked files first. `--force` can still move
+a local branch past commits that exist only on that branch. Keep a backup
+branch if you need those commits. `pr checkout --force` preserves current
+edits when creating a branch and stops on conflicting files. To reset an
+existing local branch for a fork, specify `--branch` explicitly.
+
+For `pr create`, push your branch first or use `--head OWNER:BRANCH` to
+select an existing branch. Interactive pushes and forks require a choice.
+On a repository with a merge queue, `pr merge` can enqueue without a strategy.
+Wait for the merge to complete before deleting the branch.
+
+Like GitHub CLI 2.102.0, `run view --json conclusion --exit-status` returns
+success when the export succeeds, even for a failed run. Inspect `conclusion`
+in scripts. For `pr checks --json`, inspect the `bucket` values. Use plain
+`pr checks` for the failed and pending exit codes.
+
+`issue edit` accepts several issues in one repository. A partial failure
+returns a nonzero exit code and lists the failed numbers. Check the reported
+issues before retrying. Successful changes are already saved.
+
+`release create TAG file.zip#label --notes TEXT` uploads to a draft before
+publishing. If an upload fails, inspect the draft before resuming. File
+downloads are staged beside their destination and renamed after completion.
+The default terminal output path checks for escape sequences in memory and
+retains a 32 MiB limit. Use a file for larger assets.
+
 ## Verify a release
 
 ```sh

@@ -49,19 +49,41 @@ pub async fn write_config(name : String, text : String) -> Unit {
 
 ///|
 async fn replace_file(path : String, bytes : Bytes) -> Unit {
+  write_stream(path, true, write => write(bytes))
+}
+
+///|
+/// Stage beside the destination. A failed download must never truncate a
+/// previous file, even when the caller has explicitly enabled replacement.
+pub async fn write_stream(
+  path : String,
+  clobber : Bool,
+  produce : async (async (Bytes) -> Unit) -> Unit,
+) -> Unit {
   let suffix = @base64.encode(
     @env.rand(12).unwrap_or_error(Failure("no random source")),
     url_safe=true,
   )
   let tmp = path + "." + suffix + ".tmp"
-  @fs.write_binary(tmp, bytes, permission=0o600, create_mode=CreateNew) catch {
+  let file = @fs.open(
+    tmp,
+    mode=WriteOnly,
+    permission=0o600,
+    create_mode=CreateNew,
+  ) catch {
     _ => raise Failure("cannot write file")
   }
-  @fs.rename(tmp, path, replace=true) catch {
-    _ => {
-      @fs.remove(tmp, allow_missing=true)
-      raise Failure("cannot replace file")
-    }
+  errdefer @async.protect_from_cancel(() => @fs.remove(tmp, allow_missing=true))
+  {
+    defer file.close()
+    produce(chunk => {
+      file.write(chunk) catch {
+        _ => raise Failure("cannot write file")
+      }
+    })
+  }
+  @fs.rename(tmp, path, replace=clobber) catch {
+    _ => raise Failure("cannot write " + path)
   }
 }
 

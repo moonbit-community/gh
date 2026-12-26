@@ -4,17 +4,21 @@ async fn Context::checks(self : Context, number : Int32) -> Unit {
   let watch = args.flag("watch")
   let delay = interval(args)
   for ;; {
-    let checks = @ops.checks(
-      self.client,
-      self.repository(),
-      number,
-      required=args.flag("required"),
-    )
-    guard !checks.is_empty() else {
-      raise Failure("no checks reported for this pull request")
+    let checks = match
+      @ops.checks(
+        self.client,
+        self.repository(),
+        number,
+        required=args.flag("required"),
+      ) {
+      Checks(rows) => rows
+      NoChecks(branch~, filtered~) => {
+        let kind = if filtered { "required checks" } else { "checks" }
+        raise Diagnostic("no \{kind} reported on the '\{branch}' branch")
+      }
     }
     let pending = checks.any(row => row is { "bucket": "pending", .. })
-    let failed = checks.any(row => row is { "bucket": "fail" | "cancel", .. })
+    let failed = checks.any(row => row is { "bucket": "fail", .. })
     self.show(Json::array(checks), fn(row) {
       columns(
         [
@@ -24,6 +28,9 @@ async fn Context::checks(self : Context, number : Int32) -> Unit {
         ],
       )
     })
+    if args.value("json") is Some(_) {
+      return
+    }
     if !watch || !pending || (failed && args.flag("fail-fast")) {
       if failed {
         raise Exit(1)

@@ -1,4 +1,111 @@
 ///|
+priv struct Chunks {
+  mut left : Int32
+  data : Bytes
+}
+
+///|
+impl @http.BodyStream for Chunks with fn read_some(self) {
+  if self.left == 0 {
+    return None
+  }
+  self.left -= 1
+  Some(self.data)
+}
+
+///|
+impl @http.BodyStream for Chunks with fn close(_) {
+  ()
+}
+
+///|
+async test "large downloads bypass the JSON buffer and a truncated stream cannot replace an asset" {
+  let backend = @testing.BackendStub::new()
+  let chunk = Bytes::make(1024 * 1024, 0)
+  ignore(
+    backend.expect(
+      _ => true,
+      Factory((_, _) => {
+        @http.Response::new(
+          200,
+          body=Stream(@http.StreamBody::new(Chunks::{ left: 33, data: chunk, })),
+        )
+      }),
+    ),
+  )
+  let client = @github.Client("github.com", backend)
+  let mut size = 0
+  ignore(
+    client.download("large", binary=true, write=bytes => size += bytes.length()),
+  )
+  assert_eq(size, 33 * 1024 * 1024)
+  assert_true(backend.sent()[0].options.body is Stream(..))
+  let files = { "out": b"previous" }
+  let r = invoke(argv("release download v1 -p tool -O out --clobber"), files~, replies=[
+    ok({ "tag_name": "v1", "assets": [{ "id": 1, "name": "tool" }] }),
+    Factory((_, _) => {
+      @http.Response::new(
+        200,
+        body=Stream(
+          @http.StreamBody::new(
+            Chunks::{ left: 1, data: b"partial", },
+            length=30L,
+          ),
+        ),
+      )
+    }),
+  ])
+  assert_eq(r.code, 1)
+  assert_eq(files["out"], b"previous")
+}
+
+///|
+async test "release asset export only exposes the public asset fields" {
+  let r = invoke(argv("release view v1 --json assets"), replies=[
+    ok({
+      "tag_name": "v1",
+      "assets": [
+        {
+          "id": 8,
+          "node_id": "RA_8",
+          "url": "api",
+          "browser_download_url": "web",
+          "label": null,
+          "name": "tool",
+          "download_count": 19,
+          "content_type": "text/plain",
+          "size": 3,
+          "state": "uploaded",
+          "digest": "digest",
+          "created_at": "then",
+          "updated_at": "now",
+          "uploader": { "login": "alice" },
+        },
+      ],
+    }),
+  ])
+  assert_eq(r.code, 0, msg=r.stderr)
+  assert_eq(@json.parse(r.text()), {
+    "assets": [
+      {
+        "id": "RA_8",
+        "apiUrl": "api",
+        "url": "web",
+        "label": "",
+        "name": "tool",
+        "downloadCount": 19,
+        "contentType": "text/plain",
+        "size": 3,
+        "state": "uploaded",
+        "digest": "digest",
+        "createdAt": "then",
+        "updatedAt": "now",
+      },
+    ],
+  })
+}
+
+///|
 async test "download a matching asset over a credential-free redirect" {
   let headers = @http.Headers::of([
     (

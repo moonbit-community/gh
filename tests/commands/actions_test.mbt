@@ -31,14 +31,20 @@ async test "Actions run IDs keep their original precision, even above 32 bits" {
 }
 
 ///|
-async test "run view --exit-status writes JSON before signaling failure" {
+async test "run view --exit-status only signals failure outside JSON export" {
   let r = invoke(
     ["run", "view", "50938668647", "--json", "conclusion", "--exit-status"],
     replies=[ok({ "status": "completed", "conclusion": "failure" })],
   )
-  assert_eq(r.code, 1)
+  assert_eq(r.code, 0)
   assert_eq(r.stderr, "")
   assert_true(@json.parse(r.text()) == { "conclusion": "failure" })
+  let plain = invoke(argv("run view 7 --exit-status"), replies=[
+    ok({ "status": "completed", "conclusion": "failure" }),
+    ok({ "jobs": [] }),
+  ])
+  assert_eq(plain.code, 1)
+  assert_eq(plain.stderr, "")
 }
 
 ///|
@@ -103,10 +109,107 @@ async test "PR checks distinguish pending from failed and skipped checks" {
       ["pr", "checks", "8", "--json", "name,bucket", "--required"],
       replies=[ok(response)],
     )
-    assert_eq(r.code, code)
+    assert_eq(r.code, 0)
+    let plain = invoke(argv("pr checks 8 --required"), replies=[ok(response)])
+    assert_eq(plain.code, code, msg=plain.stderr)
     assert_true(@json.parse(r.text()) is [{ "name": "build", .. }])
     assert_true(r.body(0) is { "variables": { "number": 8, .. }, .. })
   }
+}
+
+///|
+async test "an unstarted rerun keeps a previously passing check pending" {
+  let previous : Json = {
+    "__typename": "CheckRun",
+    "name": "ci",
+    "startedAt": "2026-01-01T00:00:01Z",
+    "status": "COMPLETED",
+    "conclusion": "SUCCESS",
+  }
+  let queued : Json = {
+    "__typename": "CheckRun",
+    "name": "ci",
+    "startedAt": null,
+    "status": "QUEUED",
+    "conclusion": null,
+  }
+  for nodes in [[previous, queued], [queued, previous]] {
+    let contexts : Json = {
+      "nodes": Json::array(nodes),
+      "pageInfo": { "hasNextPage": false },
+    }
+    let commit : Json = {
+      "commit": { "statusCheckRollup": { "contexts": contexts } },
+    }
+    let data = graph({
+      "repository": { "pullRequest": { "commits": { "nodes": [commit] } } },
+    })
+    let r = invoke(argv("pr checks 1"), replies=[data])
+    assert_eq(r.code, 8, msg=r.text())
+    let json = invoke(argv("pr checks 1 --json state"), replies=[data])
+    assert_true(@json.parse(json.text()) == [{ "state": "QUEUED" }])
+  }
+}
+
+///|
+async test "checks select latest run per event before applying the required filter" {
+  let data = graph({
+    "repository": {
+      "pullRequest": {
+        "headRefName": "topic",
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false },
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "name": "ci",
+                        "startedAt": "2026-01-01T00:00:01Z",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "isRequired": true,
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "ci",
+                        "startedAt": "2026-01-01T00:00:03Z",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": false,
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "ci",
+                        "startedAt": "2026-01-01T00:00:02Z",
+                        "status": "COMPLETED",
+                        "conclusion": "NEUTRAL",
+                        "isRequired": false,
+                        "checkSuite": { "workflowRun": { "event": "push" } },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    },
+  })
+  let r = invoke(argv("pr checks 1 --json bucket"), replies=[data])
+  assert_true(
+    @json.parse(r.text()) == [{ "bucket": "pass" }, { "bucket": "skipping" }],
+  )
+  let required = invoke(argv("pr checks 1 --required"), replies=[data])
+  assert_eq(required.code, 1)
+  assert_eq(
+    required.stderr,
+    "no required checks reported on the 'topic' branch\n",
+  )
 }
 
 ///|

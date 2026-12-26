@@ -21,7 +21,7 @@ pub async fn Ticket::list(
   head? : String,
   base? : String,
   filters~ : Array[String],
-  draft~ : Bool,
+  draft? : Bool,
 ) -> Array[Json] {
   guard state is ("open" | "closed" | "all") ||
     (self == Pull && state == "merged") else {
@@ -33,8 +33,8 @@ pub async fn Ticket::list(
     if state != "all" {
       terms.push("is:" + state)
     }
-    if draft {
-      terms.push("draft:true")
+    if draft is Some(value) {
+      terms.push("draft:" + value.to_string())
     }
     if head is Some(h) {
       terms.push("head:" + h)
@@ -74,7 +74,10 @@ pub async fn Ticket::list(
     if self == Issue {
       return !(item is { "pull_request": _, .. })
     }
-    (!draft || item is { "draft": true, .. }) &&
+    (
+      draft is None ||
+      (draft is Some(value) && field(item, "draft") == Json::boolean(value))
+    ) &&
     (state != "merged" || item is { "merged_at": String(_), .. })
   })
 }
@@ -105,15 +108,7 @@ pub async fn find_pull(
   repo : @github.Repository,
   branch : String,
 ) -> Json {
-  let rows = Pull.list(
-    client,
-    repo,
-    1,
-    state="open",
-    head=branch,
-    filters=[],
-    draft=false,
-  )
+  let rows = Pull.list(client, repo, 1, state="open", head=branch, filters=[])
   rows
   .get(0)
   .unwrap_or_error(Failure("no pull request found for branch " + branch))

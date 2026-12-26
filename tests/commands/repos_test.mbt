@@ -20,16 +20,52 @@ async test "repo view maps the public fields and skips README when selecting JSO
       "--jq", ".defaultBranchRef.name",
     ],
     replies=[
-      ok({
-        "full_name": "cli/cli",
-        "visibility": "public",
-        "default_branch": "trunk",
+      graph({
+        "repository": {
+          "nameWithOwner": "cli/cli",
+          "visibility": "PUBLIC",
+          "defaultBranchRef": { "name": "trunk" },
+        },
       }),
     ],
   )
   assert_eq(r.code, 0)
   assert_eq(r.text(), "trunk\n")
   assert_eq(r.requests.length(), 1)
+}
+
+///|
+async test "repository selections preserve counts, nullable topics and owner node IDs" {
+  let r = invoke(
+    argv(
+      "repo view --json issues,pullRequests,owner,repositoryTopics,description,licenseInfo,languages",
+    ),
+    replies=[
+      graph({
+        "repository": {
+          "issues": { "totalCount": 2 },
+          "pullRequests": { "totalCount": 1 },
+          "owner": { "id": "O_123", "login": "acme" },
+          "repositoryTopics": { "nodes": [] },
+          "description": null,
+          "licenseInfo": { "name": "MIT", "nickname": null },
+          "languages": {
+            "edges": [{ "size": 120, "node": { "name": "MoonBit" } }],
+          },
+        },
+      }),
+    ],
+  )
+  assert_eq(r.code, 0, msg=r.stderr)
+  assert_eq(@json.parse(r.text()), {
+    "issues": { "totalCount": 2 },
+    "pullRequests": { "totalCount": 1 },
+    "owner": { "id": "O_123", "login": "acme" },
+    "repositoryTopics": null,
+    "description": "",
+    "licenseInfo": { "name": "MIT", "nickname": "" },
+    "languages": [{ "size": 120, "node": { "name": "MoonBit" } }],
+  })
 }
 
 ///|

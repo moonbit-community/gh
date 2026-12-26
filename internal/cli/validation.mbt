@@ -155,6 +155,13 @@ pub fn Arguments::validate_action(
     "gist list" => require_if("include-content", "filter")
     "gist create" => exclusive(["public", "secret"])
     "issue edit" | "pr edit" => {
+      if self.values("number").length() > 1 {
+        for key in ["add-sub-issue", "attach", "editor"] {
+          if active(key) {
+            usage("--" + key + " cannot be used when editing multiple issues")
+          }
+        }
+      }
       exclusive(["milestone", "remove-milestone"])
       exclusive(["parent", "remove-parent"])
       exclusive(["type", "remove-type"])

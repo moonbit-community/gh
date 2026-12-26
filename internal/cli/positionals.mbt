@@ -220,8 +220,8 @@ fn bind(
       exact(1)
       ["tag"]
     }
-    "release create" | "release download" | "release verify" | "release view" =>
-      ["tag"]
+    "release create" => ["tag", "files..."]
+    "release download" | "release verify" | "release view" => ["tag"]
     "release delete-asset" => {
       exact(2)
       ["tag", "asset"]

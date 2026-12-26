@@ -120,6 +120,105 @@ async fn Context::submit_body(self : Context, initial : String) -> String {
 }
 
 ///|
+/// Infer a published branch only if the exact local commit is tracked on
+/// the base repository or a verified fork. An explicit --head bypasses Git.
+async fn Context::publish_head(
+  self : Context,
+  branch : String,
+  base : String,
+) -> String {
+  let repo = self.repository()
+  let git = self.app.io.git
+  let oid = git(["rev-parse", "--verify", "refs/heads/" + branch])
+  guard oid =~ re"^[0-9a-f]{40}$" else {
+    raise Failure("invalid branch commit")
+  }
+  let refs = git([
+    "for-each-ref",
+    "--format=%(refname)",
+    "--points-at=" + oid,
+    "refs/remotes",
+  ])
+  let forks = []
+  for line in refs.split("\n") {
+    guard line.strip_prefix("refs/remotes/") is Some(path) &&
+      path.strip_suffix("/" + branch) is Some(remote) &&
+      !remote.is_empty() &&
+      !remote.has_prefix("-") else {
+      continue
+    }
+    let url = git(["remote", "get-url", remote.to_owned()])
+    let source = @github.Repository::parse(url, default_host=repo.host) catch {
+      _ => continue
+    }
+    if source.host != repo.host {
+      continue
+    }
+    if source.slug().equal_ignore_ascii_case(repo.slug()) {
+      if branch != base {
+        return branch
+      }
+    } else {
+      forks.push(source)
+    }
+  }
+  for source in forks {
+    if @ops.repository(self.client, source)
+      is { "parent": { "full_name": String(parent), .. }, .. } &&
+      parent.equal_ignore_ascii_case(repo.slug()) {
+      return source.owner + ":" + branch
+    }
+  }
+  guard self.app.can_prompt() else {
+    raise Diagnostic(
+      "aborted: you must first push the current branch to a remote, or use the --head flag",
+    )
+  }
+  let options = ["Cancel", "Create a fork of " + repo.slug() + " and push"]
+  if base != branch {
+    options.push("Push to " + repo.slug())
+  }
+  let destination = match
+    self.app.choose("Where should we push the '\{branch}' branch?", options) {
+    1 => {
+      let fork = self.client.request(
+        @http.Request::post("repos/\{repo.slug()}/forks").body_json({}),
+      )
+      guard fork is { "full_name": String(slug), "fork": true, .. } else {
+        raise Failure("could not confirm fork")
+      }
+      let dest = @github.Repository::parse(slug, default_host=repo.host)
+      guard dest.host == repo.host &&
+        !dest.owner.equal_ignore_ascii_case(repo.owner) else {
+        raise Failure("unexpected fork destination")
+      }
+      dest
+    }
+    2 => repo
+    _ => raise Exit(2)
+  }
+  // Pin the commit shown by the local branch and never force a push.
+  ignore(
+    git([
+      "push",
+      "--",
+      self.app.remote_url(destination),
+      oid + ":refs/heads/" + branch,
+    ]),
+  ) catch {
+    _ =>
+      raise Failure(
+        "could not push \{branch} to \{destination.slug()}, no pull request created",
+      )
+  }
+  if destination.owner == repo.owner {
+    branch
+  } else {
+    destination.owner + ":" + branch
+  }
+}
+
+///|
 async fn Context::create_ticket(self : Context, kind : @ops.Ticket) -> Unit {
   let repo = self.repository()
   let args = self.args
@@ -135,7 +234,7 @@ async fn Context::create_ticket(self : Context, kind : @ops.Ticket) -> Unit {
       Some(b) => b
       None => @ops.text(@ops.repository(self.client, repo), "default_branch")
     }
-    guard !base.is_empty() && base != head else {
+    guard !base.is_empty() && (base != head || args.value("head") is None) else {
       raise Failure("choose a different base branch")
     }
     fields["base"] = Json::string(base)
@@ -146,6 +245,13 @@ async fn Context::create_ticket(self : Context, kind : @ops.Ticket) -> Unit {
     }
     if args.flag("fill") || args.flag("fill-first") || args.flag("fill-verbose") {
       self.fill_pull(fields, head, base)
+    }
+    let head = if args.value("head") is None &&
+      args.flag("web") &&
+      !args.flag("dry-run") {
+      self.publish_head(head, base)
+    } else {
+      head
     }
     page = home +
       "/compare/" +
@@ -184,15 +290,21 @@ async fn Context::create_ticket(self : Context, kind : @ops.Ticket) -> Unit {
   guard fields.get("title") is Some(String(title)) && !title.trim().is_empty() else {
     raise Failure("a non-empty --title is required")
   }
+  if args.flag("dry-run") {
+    return self.app.io.print(Json::object(fields).stringify() + "\n")
+  }
+  let changes = self.metadata(edit=false)
+  if kind == Pull &&
+    args.value("head") is None &&
+    fields.get("head") is Some(String(branch)) &&
+    fields.get("base") is Some(String(base)) {
+    fields["head"] = Json::string(self.publish_head(branch, base))
+  }
   if args.value("attach") is Some(_) {
     fields["body"] = Json::string(
       self.attach(@ops.text(Json::object(fields), "body")),
     )
   }
-  if args.flag("dry-run") {
-    return self.app.io.print(Json::object(fields).stringify() + "\n")
-  }
-  let changes = self.metadata(edit=false)
   if kind == Issue {
     for change in changes {
       if change.key is ("assignee" | "label") {
