@@ -7,8 +7,11 @@ async fn Context::merge_pull(self : Context, n : Int32) -> Unit {
   if args.value("match-head-commit") is Some(expected) && expected != target.oid {
     raise Failure("pull request head has changed")
   }
-  if target.queued && !disable {
-    raise Failure("pull request is already in the merge queue")
+  if target.queued {
+    (self.app.io.stderr)(
+      "! Pull request \{repo.slug()}#\{n} is already queued to merge\n",
+    )
+    return
   }
   let queue = target.queue && !args.flag("admin") && !disable
   if queue && args.flag("delete-branch") {

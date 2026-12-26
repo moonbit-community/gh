@@ -118,6 +118,40 @@ async test "PR checks distinguish pending from failed and skipped checks" {
 }
 
 ///|
+async test "an unstarted rerun keeps a previously passing check pending" {
+  let previous : Json = {
+    "__typename": "CheckRun",
+    "name": "ci",
+    "startedAt": "2026-01-01T00:00:01Z",
+    "status": "COMPLETED",
+    "conclusion": "SUCCESS",
+  }
+  let queued : Json = {
+    "__typename": "CheckRun",
+    "name": "ci",
+    "startedAt": null,
+    "status": "QUEUED",
+    "conclusion": null,
+  }
+  for nodes in [[previous, queued], [queued, previous]] {
+    let contexts : Json = {
+      "nodes": Json::array(nodes),
+      "pageInfo": { "hasNextPage": false },
+    }
+    let commit : Json = {
+      "commit": { "statusCheckRollup": { "contexts": contexts } },
+    }
+    let data = graph({
+      "repository": { "pullRequest": { "commits": { "nodes": [commit] } } },
+    })
+    let r = invoke(argv("pr checks 1"), replies=[data])
+    assert_eq(r.code, 8, msg=r.text())
+    let json = invoke(argv("pr checks 1 --json state"), replies=[data])
+    assert_true(@json.parse(json.text()) == [{ "state": "QUEUED" }])
+  }
+}
+
+///|
 async test "checks select latest run per event before applying the required filter" {
   let data = graph({
     "repository": {

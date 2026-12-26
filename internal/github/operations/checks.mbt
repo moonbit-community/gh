@@ -139,9 +139,16 @@ pub async fn checks(
   }
   // A re-run supersedes only the same check, workflow and event. Apply
   // --required after selecting the latest run, including across pages.
-  contexts.sort_by((a, b) => {
-    String::lexical_compare(text(b, "startedAt"), text(a, "startedAt"))
-  })
+  // An unstarted rerun has no timestamp. Keep it pending rather than
+  // reporting a previous success while GitHub schedules the new run.
+  fn priority(node : Json) -> (Bool, String) {
+    let start = text(node, "startedAt")
+    let waiting = start.is_empty() &&
+      node is { "__typename": "CheckRun", "status": String(status), .. } &&
+      status != "COMPLETED"
+    (waiting, start)
+  }
+  contexts.sort_by((a, b) => priority(b).compare(priority(a)))
   let seen = Set([])
   let result = []
   for node in contexts {

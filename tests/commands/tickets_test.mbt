@@ -102,7 +102,7 @@ async test "PR creation and comments use different endpoints" {
 const HEAD_OID = "0123456789abcdef0123456789abcdef01234567"
 
 ///|
-fn merge_policy(queue : Bool) -> @testing.Canned {
+fn merge_policy(queue : Bool, queued~ : Bool = false) -> @testing.Canned {
   graph({
     "repository": {
       "pullRequest": {
@@ -110,11 +110,29 @@ fn merge_policy(queue : Bool) -> @testing.Canned {
         "state": "OPEN",
         "headRefOid": Json::string(HEAD_OID),
         "isMergeQueueEnabled": Json::boolean(queue),
-        "isInMergeQueue": false,
+        "isInMergeQueue": Json::boolean(queued),
         "mergeStateStatus": "BLOCKED",
       },
     },
   })
+}
+
+///|
+async test "already queued PRs issue a warning without merging or cleaning up" {
+  for
+    line in [
+      "pr merge 7", "pr merge 7 --admin --squash --delete-branch", "pr merge 7 --disable-auto",
+    ] {
+    let git = []
+    let r = invoke(argv(line), replies=[merge_policy(true, queued=true)], git~)
+    assert_eq(r.code, 0, msg=r.stderr)
+    assert_eq(
+      r.stderr,
+      "! Pull request acme/widgets#7 is already queued to merge\n",
+    )
+    assert_eq(r.requests.length(), 1)
+    assert_true(git.is_empty())
+  }
 }
 
 ///|
@@ -133,6 +151,12 @@ async test "only a merge queue permits omitting the strategy without prompting" 
     input ==
     { "pullRequestId": "pr", "expectedHeadOid": Json::string(HEAD_OID) },
   )
+  let direct = invoke(argv("pr merge 7 --admin --squash"), replies=[
+    merge_policy(true),
+    graph({ "result": { "pullRequest": { "id": "pr", "merged": true } } }),
+  ])
+  assert_eq(direct.code, 0, msg=direct.stderr)
+  assert_true(direct.body(1).stringify().contains("mergePullRequest("))
   for
     line in ["pr merge 7 --delete-branch", "pr merge 7 --match-head-commit abc"] {
     let denied = invoke(argv(line), replies=[merge_policy(true)])
