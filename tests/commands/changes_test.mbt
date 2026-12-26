@@ -85,11 +85,29 @@ async test "issue mutations use node IDs and branch updates use the observed PR 
     "expectedHeadOid": "abc",
   })
   let git = []
-  let checkout = invoke(argv("pr checkout 7 --detach"), replies=[row], git~)
+  let oid = "0123456789abcdef0123456789abcdef01234567"
+  let pr = ok({
+    "number": 7,
+    "title": "fix",
+    "head": { "ref": "fix", "sha": Json::string(oid) },
+  })
+  let checkout = invoke(argv("pr checkout 7 --detach"), replies=[pr], on_git=args => {
+    git.push(args)
+    if args is ["rev-parse", ..] {
+      oid
+    } else {
+      ""
+    }
+  })
   assert_eq(checkout.code, 0, msg=checkout.stderr)
   assert_true(
     git
-    is [["fetch", .., "refs/pull/7/head"], ["switch", "--detach", "FETCH_HEAD"]],
+    is [
+      ["fetch", .., "refs/pull/7/head"],
+      ["rev-parse", "--verify", "FETCH_HEAD"],
+      ["switch", .., "--detach", got],
+    ] &&
+    got == oid,
   )
 }
 
@@ -348,6 +366,51 @@ async test "repository modifications, clone and sync use the chosen destination"
   ])
   assert_eq(dir.code, 0, msg=dir.stderr)
   assert_eq(dir.text(), "dir\tsub\t040000\t0\nfile\tfile\t100644\t12\n")
+}
+
+///|
+async test "release create validates files and only publishes a complete draft" {
+  let args = argv(
+    "release create v1 bin.zip#binary sums --notes init --latest=false",
+  )
+  let files = { "bin.zip": b"payload", "sums": b"hash" }
+  let draft = ok({
+    "draft": true,
+    "id": 8,
+    "html_url": "https://github.com/acme/widgets/releases/draft",
+  })
+  let published = ok({
+    "draft": false,
+    "id": 8,
+    "html_url": "https://github.com/acme/widgets/releases/tag/v1",
+  })
+  let missing = invoke(args, files={ "bin.zip": b"payload" })
+  assert_eq(missing.code, 1)
+  assert_true(missing.requests.is_empty())
+  let failed = invoke(args, files~, replies=[
+    draft,
+    ok({}),
+    @testing.Canned::bytes(422),
+  ])
+  assert_eq(failed.code, 1)
+  assert_eq(failed.requests.length(), 3, msg=failed.stderr)
+  assert_true(
+    failed.stderr.contains("sums") && failed.stderr.contains("/draft"),
+  )
+  let r = invoke(args, files~, replies=[draft, ok({}), ok({}), published])
+  assert_eq(r.code, 0, msg=r.stderr)
+  assert_eq(r.body(0), { "tag_name": "v1", "draft": true, "body": "init" })
+  assert_true(
+    r.requests[1].request.url.has_suffix(
+      "/releases/8/assets?name=bin.zip&label=binary",
+    ),
+  )
+  assert_eq(r.requests[2].body, Some(b"hash"))
+  assert_eq(r.body(3), { "draft": false, "make_latest": "false" })
+  assert_true(r.text().has_suffix("/tag/v1\n"))
+  let kept = invoke([..args, "--draft"], files~, replies=[draft, ok({}), ok({})])
+  assert_eq(kept.code, 0, msg=kept.stderr)
+  assert_eq(kept.requests.length(), 3)
 }
 
 ///|

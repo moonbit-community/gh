@@ -37,14 +37,58 @@ async fn Context::save_asset(
   if args.flag("skip-existing") && path != "-" && (self.app.io.exists)(path) {
     return
   }
-  let bytes = self.client.download(endpoint, binary~)
   if path == "-" {
-    if !args.flag("allow-escape-sequences") && bytes.iter().any(b => b == 27) {
+    if args.flag("allow-escape-sequences") {
+      return ignore(
+        self.client.download(endpoint, binary~, write=self.app.io.stdout),
+      )
+    }
+    let bytes = self.client.download(endpoint, binary~)
+    if bytes.iter().any(b => b == 27) {
       raise Failure("download contains terminal escape sequences")
     }
     return (self.app.io.stdout)(bytes)
   }
-  (self.app.io.write)(path, bytes, args.flag("clobber"))
+  (self.app.io.write_stream)(path, args.flag("clobber"), write => {
+    ignore(self.client.download(endpoint, binary~, write~))
+  })
+}
+
+///|
+priv struct Upload {
+  name : String
+  label : String?
+  data : Bytes
+}
+
+///|
+async fn Context::uploads(self : Context) -> Array[Upload] {
+  let files = []
+  let names = Set([])
+  for file in self.args.values("files") {
+    let path = file.before("#").unwrap_or(file[:]).to_owned()
+    let name = safe_name(
+      path
+      .replace_all(old="\\", new="/")
+      .split("/")
+      .last()
+      .unwrap_or("")
+      .to_owned(),
+    )
+    guard !names.contains(name) else {
+      raise Failure("duplicate asset name: " + name)
+    }
+    names.insert(name)
+    let data = (self.app.io.read)(path) catch {
+      _ => raise Failure("could not read asset: " + path)
+    }
+    files.push(Upload::{
+      name,
+      label: file.after("#").map(v => v.to_owned()),
+      data,
+    })
+  }
+  files
 }
 
 ///|
@@ -105,10 +149,7 @@ async fn Context::assets(self : Context, action : String) -> Unit {
       .unwrap_or_error(Failure("asset not found"))
     ignore(self.client.request(@http.Request::delete(url)))
   } else {
-    for file in args.values("files") {
-      let path = file.before("#").unwrap_or(file[:]).to_owned()
-      let name = safe_name(path.split("/").last().unwrap_or("").to_owned())
-      let bytes = (self.app.io.read)(path)
+    for { name, data, label, } in self.uploads() {
       if endpoints.get(name) is Some(url) {
         guard args.flag("clobber") else {
           raise Failure("asset already exists: " + name)
@@ -119,8 +160,8 @@ async fn Context::assets(self : Context, action : String) -> Unit {
         repo,
         @ops.text(release, "id"),
         name,
-        bytes,
-        label?=file.after("#").map(v => v.to_owned()),
+        data,
+        label?,
       )
     }
   }

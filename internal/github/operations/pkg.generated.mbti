@@ -25,7 +25,7 @@ pub async fn change_discussion(@github.Client, @github.Repository, Int32?, Map[S
 
 pub async fn change_metadata(@github.Client, @github.Repository, Int32, String, Array[String], remove~ : Bool) -> Unit
 
-pub async fn checks(@github.Client, @github.Repository, Int32, required~ : Bool) -> Array[@json.Json]
+pub async fn checks(@github.Client, @github.Repository, Int32, required~ : Bool) -> CheckResult
 
 pub async fn collect(@github.Client, @mttp_core.Request, Int32, envelope? : String, search_query? : String, on_error? : (String, @github.Reply) -> Unit raise, keep? : (@json.Json) -> Bool) -> Array[@json.Json]
 
@@ -61,7 +61,9 @@ pub async fn lock(@github.Client, @github.Repository, Int32, unlock~ : Bool, rea
 
 pub async fn merge(@github.Client, @github.Repository, Int32, String, sha? : String, subject? : String, body? : String) -> Unit
 
-pub async fn merge_graphql(@github.Client, @github.Repository, Int32, disable~ : Bool, direct~ : Bool, email? : String, method_~ : String, sha? : String, subject? : String, body? : String) -> Unit
+pub async fn merge_graphql(@github.Client, String, disable~ : Bool, direct~ : Bool, email? : String, method_? : String, sha? : String, subject? : String, body? : String) -> Unit
+
+pub async fn merge_target(@github.Client, @github.Repository, Int32) -> MergeTarget
 
 pub async fn owner_id(@github.Client, String) -> @json.Json
 
@@ -83,6 +85,10 @@ pub async fn repositories(@github.Client, String?, Int32, visibility? : String, 
 
 pub async fn repository(@github.Client, @github.Repository) -> @json.Json
 
+pub async fn repository_fields(@github.Client, @github.Repository, Array[String]) -> @json.Json
+
+pub async fn repository_list_fields(@github.Client, Array[@json.Json], Array[String]) -> Array[@json.Json]
+
 pub async fn revert_pull(@github.Client, @github.Repository, Int32, Map[String, @json.Json]) -> String
 
 pub async fn runs(@github.Client, @github.Repository, Int32, workflow? : String, filters~ : Map[String, String]) -> Array[@json.Json]
@@ -93,7 +99,7 @@ pub async fn session_resources(@github.Client, Array[@json.Json]) -> Map[String,
 
 pub fn text(@json.Json, String) -> String
 
-pub async fn update_release(@github.Client, @github.Repository, String, Map[String, @json.Json], create~ : Bool) -> String
+pub async fn update_release(@github.Client, @github.Repository, String, Map[String, @json.Json], create~ : Bool) -> @json.Json
 
 pub fn url(@json.Json) -> String raise
 
@@ -109,10 +115,23 @@ pub suberror InvalidQuery {
 }
 
 // Types and methods
+pub(all) enum CheckResult {
+  NoChecks(branch~ : String, filtered~ : Bool)
+  Checks(Array[@json.Json])
+}
+
 pub struct Connection {
   nodes : Array[@json.Json]
   total : @json.Json
   next : String?
+}
+
+pub struct MergeTarget {
+  id : String
+  oid : String
+  queue : Bool
+  queued : Bool
+  ready : Bool
 }
 
 pub(all) enum ProjectChange {
@@ -146,7 +165,7 @@ pub(all) enum Ticket {
 pub async fn Ticket::create(Self, @github.Client, @github.Repository, Map[String, @json.Json]) -> String
 pub async fn Ticket::edit(Self, @github.Client, @github.Repository, Int32, Map[String, @json.Json]) -> String
 pub async fn Ticket::enrich(Self, @github.Client, @github.Repository, Array[String], Array[@json.Json]) -> Unit
-pub async fn Ticket::list(Self, @github.Client, @github.Repository, Int32, state~ : String, head? : String, base? : String, filters~ : Array[String], draft~ : Bool) -> Array[@json.Json]
+pub async fn Ticket::list(Self, @github.Client, @github.Repository, Int32, state~ : String, head? : String, base? : String, filters~ : Array[String], draft? : Bool) -> Array[@json.Json]
 pub fn Ticket::path(Self, @github.Repository) -> String
 pub async fn Ticket::view(Self, @github.Client, @github.Repository, Int32, allow_pull? : Bool) -> @json.Json
 

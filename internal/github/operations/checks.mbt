@@ -19,15 +19,10 @@ pub async fn ready(client : @github.Client, pull : Json, undo~ : Bool) -> Unit {
 ///|
 fn check_bucket(state : String) -> String {
   match state {
-    "SUCCESS" | "NEUTRAL" => "pass"
-    "SKIPPED" => "skipping"
+    "SUCCESS" => "pass"
+    "SKIPPED" | "NEUTRAL" => "skipping"
     "CANCELLED" => "cancel"
-    "FAILURE"
-    | "ERROR"
-    | "TIMED_OUT"
-    | "ACTION_REQUIRED"
-    | "STARTUP_FAILURE"
-    | "STALE" => "fail"
+    "FAILURE" | "ERROR" | "TIMED_OUT" | "ACTION_REQUIRED" => "fail"
     _ => "pending"
   }
 }
@@ -50,7 +45,7 @@ fn check_row(node : Json) -> Json {
     "state": Json::string(state),
     "bucket": Json::string(check_bucket(state)),
     "link": field(node, if run { "detailsUrl" } else { "targetUrl" }),
-    "description": field(node, "description"),
+    "description": Json::string(text(node, "description")),
     "workflow": Json::string(text(field(suite, "workflow"), "name")),
     "event": Json::string(text(suite, "event")),
     "startedAt": field(node, if run { "startedAt" } else { "createdAt" }),
@@ -59,16 +54,23 @@ fn check_row(node : Json) -> Json {
 }
 
 ///|
+pub(all) enum CheckResult {
+  NoChecks(branch~ : String, filtered~ : Bool)
+  Checks(Array[Json])
+}
+
+///|
 pub async fn checks(
   client : @github.Client,
   repo : @github.Repository,
   number : Int32,
   required~ : Bool,
-) -> Array[Json] {
+) -> CheckResult {
   let query =
     #|query Checks($owner:String!, $repo:String!, $number:Int!, $after:String) {
     #|  repository(owner:$owner,name:$repo) {
     #|    pullRequest(number:$number) {
+    #|      headRefName
     #|      commits(last:1) { nodes { commit { statusCheckRollup {
     #|        contexts(first:100,after:$after) {
     #|          pageInfo { hasNextPage endCursor }
@@ -94,9 +96,15 @@ pub async fn checks(
     "repo": Json::string(repo.name),
     "number": Json(number),
   }
-  let result = []
+  let contexts = []
+  let mut branch = ""
   for ;; {
     let data = client.graphql(query, Json::object(vars))
+    let pull = field(field(data, "repository"), "pullRequest")
+    branch = text(pull, "headRefName")
+    if pull is { "commits": { "nodes": [], .. }, .. } {
+      raise Failure("no commit found on the pull request")
+    }
     guard data
       is {
         "repository": {
@@ -120,11 +128,7 @@ pub async fn checks(
       is { "contexts": { "nodes": Array(nodes), "pageInfo": info, .. }, .. } else {
       raise Failure("missing check contexts")
     }
-    for node in nodes {
-      if !required || node is { "isRequired": true, .. } {
-        result.push(check_row(node))
-      }
-    }
+    contexts.append(nodes)
     guard info is { "hasNextPage": true, "endCursor": String(next), .. } else {
       break
     }
@@ -133,5 +137,31 @@ pub async fn checks(
     }
     vars["after"] = Json::string(next)
   }
-  result
+  // A re-run supersedes only the same check, workflow and event. Apply
+  // --required after selecting the latest run, including across pages.
+  contexts.sort_by((a, b) => {
+    String::lexical_compare(text(b, "startedAt"), text(a, "startedAt"))
+  })
+  let seen = Set([])
+  let result = []
+  for node in contexts {
+    let row = check_row(node)
+    let key = (
+      text(node, "__typename"),
+      text(row, "name"),
+      text(row, "workflow"),
+      text(row, "event"),
+    )
+    if seen.contains(key) {
+      continue
+    }
+    seen.insert(key)
+    if !required || node is { "isRequired": true, .. } {
+      result.push(row)
+    }
+  }
+  guard !result.is_empty() else {
+    return NoChecks(branch~, filtered=!contexts.is_empty())
+  }
+  Checks(result)
 }

@@ -133,6 +133,9 @@ async fn Application::auth(
       None
     }
     let token = if args.flag("with-token") {
+      if (self.io.terminal)(0) {
+        raise Failure("pipe the token to stdin when using --with-token")
+      }
       @utf8.decode((self.io.read)("-")).trim().to_owned()
     } else if paste {
       (self.io.stderr)(

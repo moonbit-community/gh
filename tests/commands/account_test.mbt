@@ -201,6 +201,39 @@ async test "secret set encrypts locally and no-store performs only the public ke
   assert_eq(dry.code, 0)
   assert_eq(dry.requests.length(), 1)
   assert_false(dry.text().contains("fixture-secret"))
+  let prompts = []
+  let interactive = invoke(
+    args,
+    terminal=true,
+    on_secret=prompt => {
+      prompts.push(prompt)
+      Some("fixture-secret")
+    },
+    replies=[key, @testing.Canned::bytes(204)],
+  )
+  assert_eq(interactive.code, 0, msg=interactive.stderr)
+  assert_eq(prompts.length(), 1)
+  assert_false(
+    (interactive.text() + interactive.stderr + interactive.body(1).stringify()).contains(
+      "fixture-secret",
+    ),
+  )
+  let cancelled = invoke(args, terminal=true, on_secret=_ => None)
+  assert_eq(cancelled.code, 2)
+  assert_true(cancelled.requests.is_empty())
+  let unavailable = invoke(args, terminal=true, input=b"must not fall back", on_secret=_ => {
+    raise Failure("hidden input unavailable")
+  })
+  assert_eq(unavailable.code, 1)
+  assert_true(unavailable.requests.is_empty())
+  assert_false(unavailable.stderr.contains("must not fall back"))
+  let disabled = invoke(args, terminal=true, env={
+    "GH_TOKEN": "fixture",
+    "GH_REPO": "acme/widgets",
+    "GH_PROMPT_DISABLED": "1",
+  })
+  assert_eq(disabled.code, 1)
+  assert_true(disabled.requests.is_empty())
 }
 
 ///|

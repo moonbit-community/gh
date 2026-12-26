@@ -115,12 +115,26 @@ client. The [GitHub CLI text](LICENSE.gh.txt) and [Cobra templates](LICENSE)
 retain their respective licenses.
 
 The leaf check compares argument failures on every leaf and four invalid
-invocations on each command with JSON field selection. The offline suite compares JSON as data, checks signed-out behavior and exercises
+invocations on each command with JSON field selection. The invalid trailing
+flag intentionally stops dispatch. Report parser counts separately from
+successful commands, sign-in errors and other matched failures.
+
+For a behavior change, exercise a successful invocation with representative
+data. Check the values that a script consumes through jq, the exit status and
+the resulting state. Include explicit false and omitted flags when their
+meanings differ. For multi-target writes check every target and a partial
+failure. Use the disposable Git repositories in `tests/commands/git_test.mbt`
+to inspect the index, file contents, branch tips and tracking configuration.
+
+The offline suite compares JSON as data, checks signed-out behavior and exercises
 commands with synthetic accounts. The request tests in `reference_test.mbt`
 compare REST operations, request bodies and piped output. The reference
 client uses a loopback proxy with synthetic credentials and responses.
 The proxy never forwards requests. Without `GH_REFERENCE`, `moon test`
-still checks the MoonBit implementation against the fixtures.
+still checks the MoonBit implementation against the fixtures. Linux CI
+reruns these tests with the pinned binary, including repository counts,
+job step timestamps, and JSON export of a failed run. These tests run
+without a GitHub account or access to a writable repository.
 
 The Codespaces tests use a local WebSocket relay and a MoonRPC HTTP/2 server.
 With `GH_REFERENCE` set, the official CLI negotiates SSH with the test relay

@@ -37,6 +37,7 @@ pub(all) struct Host {
   exists : async (String) -> Bool
   read : async (String) -> Bytes
   write : async (String, Bytes, Bool) -> Unit
+  write_stream : async (String, Bool, async (async (Bytes) -> Unit) -> Unit) -> Unit
   directory : async (String) -> Unit
   git : async (Array[String]) -> String
   open_url : async (String) -> Unit

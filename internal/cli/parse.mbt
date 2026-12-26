@@ -192,11 +192,28 @@ pub fn parse(
       )
     Execute(command) => command
   }
+  let mut url_repo = None
+  if matches.values.get("number") is Some(numbers) {
+    for i, value in numbers {
+      if ticket_url(value, command) is Some((slug, number)) {
+        if path == "issue edit" &&
+          matches.values.get("repo").bind(v => v.last()) is Some(explicit) &&
+          !slug.equal_ignore_ascii_case(explicit) &&
+          !slug.equal_ignore_ascii_case("github.com/" + explicit) {
+          raise Failure("issue URL does not match --repo")
+        }
+        if url_repo is Some(prior) && !slug.equal_ignore_ascii_case(prior) {
+          raise Failure("multiple issues must be in the same repository")
+        }
+        url_repo = Some(slug)
+        numbers[i] = number
+      }
+    }
+  }
   let repository = if command is (Codespace | Attestation) {
     None
-  } else if ticket_url(matches, command) is Some((slug, number)) {
-    matches.values["number"] = [number]
-    Some(slug)
+  } else if url_repo is Some(_) {
+    url_repo
   } else if matches.values.get("repository") is Some(names) {
     names.last()
   } else {

@@ -43,7 +43,16 @@ async fn reference_request(
               .unwrap_or(req.path[:])
             let endpoint = url.before("?").unwrap_or(url).to_owned()
             let payload = conn.read_all()
-            let content : Json = if req.meth is Get && verb != "GET" {
+            let content : Json = if path == endpoint + "/jobs" {
+              {
+                "id": 7,
+                "workflow_id": 8,
+                "jobs_url": Json::string("http://api.github.localhost" + path),
+              }
+            } else if endpoint.contains("/workflows/") &&
+              path.contains("/actions/runs/") {
+              { "id": 8, "name": "CI", "state": "active" }
+            } else if req.meth is Get && verb != "GET" {
               if endpoint == "/user/gpg_keys" {
                 gpg_keys
               } else if endpoint.has_prefix("/gists/") {
@@ -91,10 +100,72 @@ async fn reference_request(
 }
 
 ///|
+async test "watchers is a count object in both clients" {
+  let args = argv(
+    "repo view acme/widgets --json watchers --jq .watchers.totalCount",
+  )
+  let data : Json = {
+    "data": { "repository": { "watchers": { "totalCount": 11 } } },
+  }
+  let r = invoke(args, replies=[ok(data)])
+  assert_eq(r.code, 0, msg=r.stderr)
+  assert_eq(r.text(), "11\n")
+  assert_true(
+    r.body(0) is { "query": String(query), .. } &&
+    query.contains("watchers{totalCount}"),
+  )
+  if @env.get_env_var("GH_REFERENCE") is Some(binary) {
+    ignore(reference_request(binary, args, "POST", "/graphql", data, r.text()))
+  }
+}
+
+///|
+async test "a step timestamp survives export and jq in both clients" {
+  let args = argv("run view 7 --json jobs --jq .jobs[0].steps[0].startedAt")
+  let jobs : Json = {
+    "jobs": [
+      {
+        "id": 8,
+        "name": "build",
+        "steps": [{ "number": 1, "started_at": "2026-10-10T03:09:27Z" }],
+      },
+    ],
+  }
+  let r = invoke(args, replies=[ok({ "id": 7 }), ok(jobs)])
+  assert_eq(r.code, 0, msg=r.stderr)
+  assert_eq(r.text(), "2026-10-10T03:09:27Z\n")
+  if @env.get_env_var("GH_REFERENCE") is Some(binary) {
+    ignore(
+      reference_request(
+        binary,
+        args,
+        "GET",
+        "/repos/acme/widgets/actions/runs/7/jobs",
+        jobs,
+        r.text(),
+      ),
+    )
+  }
+}
+
+///|
 async test "REST resource commands agree with GitHub CLI on the requested target and piped output" {
   let repo = "/repos/acme/widgets"
   for
     (line, verb, path, data, output) in [
+      (
+        "run view 7 --json conclusion --exit-status",
+        "GET",
+        repo + "/actions/runs/7",
+        (
+          {
+            "id": 7,
+            "workflow_id": 8,
+            "status": "completed",
+            "conclusion": "failure",
+          } : Json),
+        "{\"conclusion\":\"failure\"}\n",
+      ),
       (
         "variable get SAMPLE",
         "GET",

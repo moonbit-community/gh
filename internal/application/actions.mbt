@@ -12,6 +12,54 @@ async fn Context::change_run(
 }
 
 ///|
+fn failed_run(row : Json) -> Bool {
+  row
+  is {
+    "conclusion": "action_required"
+    | "failure"
+    | "startup_failure"
+    | "timed_out",
+    ..
+  }
+}
+
+///|
+fn job_fields(job : Json) -> Json {
+  fn status(row : Json) -> Map[String, Json] {
+    let fields : Map[String, Json] = Map([])
+    for key in ["name", "status", "conclusion"] {
+      fields[key] = Json::string(@ops.text(row, key))
+    }
+    for
+      (key, raw) in [
+        ("startedAt", "started_at"),
+        ("completedAt", "completed_at"),
+      ] {
+      fields[key] = match @ops.field(row, raw) {
+        Null => "0001-01-01T00:00:00Z"
+        ts => ts
+      }
+    }
+    fields
+  }
+  let out = status(job)
+  out["databaseId"] = @ops.field(job, "id")
+  out["url"] = @ops.field(job, "html_url")
+  out["steps"] = match @ops.field(job, "steps") {
+    Array(steps) =>
+      Json::array(
+        steps.map(fn(step) {
+          let fields = status(step)
+          fields["number"] = @ops.field(step, "number")
+          Json::object(fields)
+        }),
+      )
+    _ => Json::null()
+  }
+  Json::object(out)
+}
+
+///|
 fn run_fields(row : Json) -> Json {
   let out = common_fields(row)
   for
@@ -131,7 +179,7 @@ async fn Context::runs(self : Context, action : String) -> Unit {
           ),
         )
       }
-      if args.flag("exit-status") && job is { "conclusion": "failure", .. } {
+      if args.flag("exit-status") && failed_run(job) {
         raise Exit(1)
       }
       return
@@ -178,9 +226,7 @@ async fn Context::runs(self : Context, action : String) -> Unit {
   if args.flag("log") || args.flag("log-failed") {
     self.logs(id, attempt)
     if args.flag("exit-status") &&
-      self.client.request(@http.Request::get(endpoint))
-      is { "conclusion": String(outcome), .. } &&
-      outcome != "success" {
+      failed_run(self.client.request(@http.Request::get(endpoint))) {
       raise Exit(1)
     }
     return
@@ -201,13 +247,7 @@ async fn Context::runs(self : Context, action : String) -> Unit {
           envelope="jobs",
         )
       }
-      fields["jobs"] = Json::array(
-        jobs.map(fn(job) {
-          let fields = common_fields(job)
-          fields["databaseId"] = @ops.field(job, "id")
-          Json::object(fields)
-        }),
-      )
+      fields["jobs"] = Json::array(jobs.map(job_fields))
     }
     self.show(data, fn(run) {
       let lines = [run_row(run)]
@@ -241,8 +281,12 @@ async fn Context::runs(self : Context, action : String) -> Unit {
     })
     if action != "watch" || row is { "status": "completed", .. } {
       if args.flag("exit-status") &&
-        row is { "conclusion": String(outcome), .. } &&
-        outcome != "success" {
+        args.value("json") is None &&
+        (if action == "watch" {
+          @ops.text(row, "conclusion") != "success"
+        } else {
+          failed_run(job.unwrap_or(row))
+        }) {
         raise Exit(1)
       }
       break

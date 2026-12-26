@@ -142,10 +142,27 @@ async fn Application::clone(
 async fn Context::checkout(self : Context, number : Int32) -> Unit {
   let repo = self.repository()
   let pr = @ops.Ticket::view(Pull, self.client, repo, number)
-  guard pr is { "head": { "ref": String(head), .. }, .. } else {
-    raise Failure("missing PR head branch")
+  guard pr is { "head": { "ref": String(head), "sha": String(oid), .. }, .. } &&
+    oid =~ re"^[0-9a-f]{40}$" else {
+    raise Failure("missing PR head branch or commit")
   }
-  let branch = self.args.value("branch").unwrap_or(head)
+  let fork = @ops.field(@ops.field(pr, "head"), "repo")
+  let foreign = !@ops.text(fork, "full_name").equal_ignore_ascii_case(
+    repo.slug(),
+  )
+  let default_name = if foreign &&
+    fork
+    is {
+      "owner": { "login": String(owner), .. },
+      "default_branch": String(default_branch),
+      ..
+    } &&
+    head == default_branch {
+    owner + "/" + head
+  } else {
+    head
+  }
+  let branch = self.args.value("branch").unwrap_or(default_name)
   let detach = self.args.flag("detach")
   if !detach {
     guard !branch.has_prefix("-") && !branch.has_prefix("@{") else {
@@ -153,42 +170,70 @@ async fn Context::checkout(self : Context, number : Int32) -> Unit {
     }
     ignore((self.app.io.git)(["check-ref-format", "--branch", branch]))
   }
-  let origin = self.app.resolve_repo(None, repo.host)
-  let remote = if origin is Some(current) &&
-    repo.host == current.host &&
-    repo.slug() == current.slug() &&
-    (self.app.io.env)("GH_REPO") is None {
-    self.app.default_remote().unwrap_or("origin")
+  let git = self.app.io.git
+  let head_remote = if !detach &&
+    pr is { "head": { "repo": { "full_name": String(slug), .. }, .. }, .. } {
+    let source = @github.Repository::parse(slug, default_host=repo.host)
+    guard source.host == repo.host else {
+      raise Failure("invalid head repository")
+    }
+    self.app.matching_remote(source)
   } else {
-    self.app.remote_url(repo)
+    None
   }
-  let reference = "refs/pull/\{number}/head"
-  ignore((self.app.io.git)(["fetch", "--no-tags", "--", remote, reference]))
-  if self.args.value("worktree") is Some(path) {
-    let flags = if detach {
-      ["--detach"]
-    } else {
-      [if self.args.flag("force") { "-B" } else { "-b" }, branch]
-    }
-    ignore(
-      (self.app.io.git)(["worktree", "add", ..flags, "--", path, "FETCH_HEAD"]),
-    )
-  } else if detach {
-    ignore((self.app.io.git)(["switch", "--detach", "FETCH_HEAD"]))
+  let (target, fetched) = if head_remote is Some(remote) {
+    self.app.fetch_branch(remote, head)
   } else {
-    let existing = (self.app.io.git)(["branch", "--list", branch])
-    if self.args.flag("force") {
-      ignore(
-        (self.app.io.git)([
-          "switch", "--discard-changes", "-C", branch, "FETCH_HEAD",
-        ]),
-      )
-    } else if existing.is_empty() {
-      ignore((self.app.io.git)(["switch", "-c", branch, "FETCH_HEAD"]))
+    let remote = self.app.remote_url(repo)
+    ignore(
+      git(["fetch", "--no-tags", "--", remote, "refs/pull/\{number}/head"]),
+    )
+    ("FETCH_HEAD", git(["rev-parse", "--verify", "FETCH_HEAD"]))
+  }
+  if fetched != oid {
+    raise Failure("pull request head has changed, retry checkout")
+  }
+  let exists = !detach && !git(["branch", "--list", branch]).is_empty()
+  if exists &&
+    foreign &&
+    self.args.flag("force") &&
+    self.args.value("branch") is None {
+    raise Failure(
+      "use --branch to explicitly select the local branch to reset for a fork",
+    )
+  }
+  let tracking = if !exists && head_remote is Some(_) {
+    ["--track"]
+  } else {
+    []
+  }
+  let start = if tracking.is_empty() { oid } else { target }
+  if self.args.value("worktree") is Some(path) {
+    if exists {
+      // Never move a branch before Git has accepted the worktree path.
+      ignore(git(["worktree", "add", "--", path, branch]))
+      let mode = if self.args.flag("force") {
+        ["reset", "--keep"]
+      } else {
+        ["merge", "--ff-only", "--no-overwrite-ignore"]
+      }
+      ignore(git(["-C", path, ..mode, oid]))
     } else {
-      ignore((self.app.io.git)(["switch", branch]))
-      ignore((self.app.io.git)(["merge", "--ff-only", "FETCH_HEAD"]))
+      let flags = if detach { ["--detach"] } else { ["-b", branch, ..tracking] }
+      ignore(git(["worktree", "add", ..flags, "--", path, start]))
     }
+  } else if detach {
+    ignore(git(["switch", "--no-overwrite-ignore", "--detach", oid]))
+  } else if !exists {
+    ignore(
+      git(["switch", "--no-overwrite-ignore", "-c", branch, ..tracking, start]),
+    )
+  } else if self.args.flag("force") {
+    self.app.require_clean_tree()
+    ignore(git(["switch", "--no-overwrite-ignore", "-C", branch, oid]))
+  } else {
+    ignore(git(["switch", "--no-overwrite-ignore", branch]))
+    ignore(git(["merge", "--ff-only", "--no-overwrite-ignore", oid]))
   }
   if self.args.flag("recurse-submodules") {
     let where_ = if self.args.value("worktree") is Some(path) {

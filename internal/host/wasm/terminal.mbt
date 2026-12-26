@@ -22,9 +22,7 @@ fn cancelled(event : @tty.Event) -> Bool {
 ///|
 pub async fn read_secret(question : String) -> String? {
   guard open_terminal() is Some(tty) else {
-    raise Failure(
-      "hidden input unavailable, use gh auth login --with-token on stdin",
-    )
+    raise Failure("hidden input unavailable, pipe the value to stdin")
   }
   defer tty.close()
   tty.with_raw_mode(() => {
@@ -46,7 +44,7 @@ pub async fn read_secret(question : String) -> String? {
             chars.clear()
           Input(Key({ code: Char(c), modifiers, .. })) if !modifiers.ctrl() =>
             chars.push(c)
-          Input(Paste(text)) => chars.append(text.trim().iter().collect())
+          Input(Paste(text)) => chars.append(text.iter().collect())
           _ => ()
         }
       }

@@ -141,6 +141,7 @@ async fn Client::exchange(
   request : @http.Request,
   authenticated~ : Bool,
   max~ : Int32 = MAX_RESPONSE,
+  write? : async (Bytes) -> Unit,
 ) -> Reply {
   let mut headers = request.headers
   if !headers.contains("Accept") {
@@ -155,12 +156,13 @@ async fn Client::exchange(
     headers = headers.add("Authorization", "Bearer " + value)
   }
   let wire = { ..request, headers, }
-  // A large asset can make steady progress for longer than one API request.
-  // Bound each idle read and keep the same total byte limit in read_all.
+  // File downloads are bounded by idle time. Buffer API responses and
+  // redirect/error bodies only up to the configured in-memory limit.
   let timeout = Some(30000)
   let response = self.backend.send(wire, {
     timeout_ms: timeout,
-    body: if headers.get("Accept") == Some("application/octet-stream") {
+    body: if write is Some(_) ||
+      headers.get("Accept") == Some("application/octet-stream") {
       Stream(idle_ms=timeout)
     } else {
       Exchange(max_bytes=max)
@@ -172,6 +174,29 @@ async fn Client::exchange(
     }
   }
   defer response.close()
+  if write is Some(write) && response.status >= 200 && response.status < 300 {
+    guard response.status == 200 else {
+      raise Failure("expected a complete download")
+    }
+    if response.body is Stream(stream) {
+      let source = stream.take() catch {
+        _ => raise Failure("could not open download stream")
+      }
+      defer source.close()
+      for ;; {
+        let chunk = source.read_some() catch {
+          _ => raise Failure("download interrupted")
+        }
+        guard chunk is Some(bytes) else { break }
+        write(bytes)
+      }
+    } else if response.body.as_bytes() is Some(bytes) {
+      write(bytes)
+    } else {
+      raise Failure("unsupported download body")
+    }
+    return { status: response.status, headers: response.headers, bytes: b"", }
+  }
   let bytes = response.body.read_all(max~) catch {
     @http.TransportError(kind=Timeout(..), ..) =>
       raise Failure("response body read timed out")

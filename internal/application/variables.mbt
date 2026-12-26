@@ -41,6 +41,9 @@ async fn Context::variables(self : Context, action : String) -> Unit {
     )
   }
   if action == "set" && args.value("env-file") is Some(path) {
+    if args.command is Secret && path == "-" && (self.app.io.terminal)(0) {
+      raise Failure("pipe secret values to stdin or specify an env file")
+    }
     let pairs : Map[String, String] = Map([])
     for raw in @utf8.decode((self.app.io.read)(path)).split("\n") {
       let line = raw.trim()
@@ -145,6 +148,21 @@ async fn Context::variable(
       if args.command is Secret {
         let raw = match value {
           Some(s) => @utf8.encode(s)
+          None if (self.app.io.terminal)(0) => {
+            guard self.app.can_prompt() else {
+              raise Failure(
+                "pipe the secret to stdin when prompting is disabled",
+              )
+            }
+            guard (self.app.io.read_secret)("Paste your secret:")
+              is Some(secret) else {
+              raise Exit(2)
+            }
+            guard !secret.is_empty() else {
+              raise Failure("secret cannot be empty")
+            }
+            @utf8.encode(secret)
+          }
           None => {
             let bytes = (self.app.io.read)("-")
             let mut end = bytes.length()

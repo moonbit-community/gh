@@ -7,6 +7,9 @@ fn ticket_fields(row : Json) -> Json {
   out["closed"] = Json::boolean(row is { "state": "closed", .. })
   let merged = row is { "merged_at": String(_), .. } ||
     row is { "pull_request": { "merged_at": String(_), .. }, .. }
+  if row is { "pull_request": { "merged_at": date, .. }, .. } {
+    out["mergedAt"] = date
+  }
   out["state"] = Json::string(
     if merged {
       "MERGED"
@@ -36,7 +39,8 @@ fn ticket_fields(row : Json) -> Json {
     ]
     out["reactionGroups"] = Json::array(
       [
-        for (key, kind) in names => {
+        for (key, kind) in names if reactions.get(key) is Some(Number(n, ..)) &&
+        n > 0 => {
           {
             "content": Json::string(kind),
             "users": { "totalCount": reactions.get(key).unwrap_or(0) },
@@ -72,6 +76,13 @@ fn ticket_row(row : Json, kind : @ops.Ticket) -> String {
       title,
       if cross && !label.is_empty() {
         label
+      } else if row
+        is {
+          "isCrossRepository": true,
+          "headRepositoryOwner": { "login": String(login), .. },
+          ..
+        } {
+        login + ":" + branch
       } else {
         branch
       },
@@ -90,20 +101,101 @@ fn ticket_row(row : Json, kind : @ops.Ticket) -> String {
 }
 
 ///|
+fn reviewers(row : Json) -> String {
+  let states : Map[String, String] = Map([])
+  if row is { "reviews": Array(reviews), .. } {
+    for review in reviews {
+      let name = @ops.text(@ops.field(review, "author"), "login")
+      if name == @ops.text(@ops.field(row, "author"), "login") {
+        continue
+      }
+      let display = if name.is_empty() { "ghost" } else { name }
+      states[display] = match @ops.text(review, "state") {
+        "APPROVED" => "Approved"
+        "CHANGES_REQUESTED" => "Changes requested"
+        "PENDING" => ""
+        _ => "Commented"
+      }
+    }
+  }
+  if row is { "reviewRequests": Array(requests), .. } {
+    for request in requests {
+      let name = if request is { "login": String(name), .. } {
+        name
+      } else {
+        @ops.text(request, "name")
+      }
+      states[name] = "Requested"
+    }
+  }
+  let names = states.keys().collect()
+  names.sort_by(String::lexical_compare)
+  let done = []
+  let requested = []
+  for name in names {
+    let state = states[name]
+    if !state.is_empty() {
+      let list = if state == "Requested" { requested } else { done }
+      list.push("\{name} (\{state})")
+    }
+  }
+  done.append(requested)
+  done.join(", ")
+}
+
+///|
 fn ticket_view(row : Json, kind : @ops.Ticket) -> String {
   let lines = [
     "title:\t" + @ops.text(row, "title"),
-    "state:\t" + @ops.text(row, "state"),
+    "state:\t" +
+    (if row is { "isDraft": true, "state": "OPEN", .. } {
+      "DRAFT"
+    } else {
+      @ops.text(row, "state")
+    }),
     "author:\t" + @ops.text(@ops.field(row, "author"), "login"),
     "labels:\t" + names(@ops.field(row, "labels"), "name"),
     "assignees:\t" + names(@ops.field(row, "assignees"), "login"),
   ]
   if kind == Pull {
-    lines.push("base:\t" + @ops.text(row, "baseRefName"))
-    lines.push("head:\t" + @ops.text(row, "headRefName"))
+    lines.push("reviewers:\t" + reviewers(row))
+    let projects = []
+    if row is { "projectItems": Array(items), .. } {
+      for item in items {
+        let title = @ops.text(@ops.field(item, "project"), "title")
+        let status = if item is { "status": { "name": String(s), .. }, .. } {
+          s
+        } else {
+          "No Status"
+        }
+        projects.push("\{title} (\{status})")
+      }
+    }
+    lines.push("projects:\t" + projects.join(", "))
+    lines.push(
+      "milestone:\t" + @ops.text(@ops.field(row, "milestone"), "title"),
+    )
   }
   lines.push("number:\t" + @ops.text(row, "number"))
   lines.push("url:\t" + @ops.text(row, "url"))
+  if kind == Pull {
+    lines.push("additions:\t" + @ops.text(row, "additions"))
+    lines.push("deletions:\t" + @ops.text(row, "deletions"))
+    let auto = if row
+      is {
+        "autoMergeRequest": {
+          "enabledBy": { "login": String(login), .. },
+          "mergeMethod": String(method_),
+          ..
+        },
+        ..
+      } {
+      "enabled\t" + login + "\t" + method_.to_lower()
+    } else {
+      "disabled"
+    }
+    lines.push("auto-merge:\t" + auto)
+  }
   lines.push("--")
   lines.push(@ops.text(row, "body"))
   if row is { "comments": Array(comments), .. } {
@@ -144,8 +236,8 @@ async fn Context::ticket_list(self : Context, kind : @ops.Ticket) -> Unit {
     if state != "all" {
       filters.push("is:" + state)
     }
-    if args.flag("draft") {
-      filters.push("draft:true")
+    if args.flag_value("draft") is Some(draft) {
+      filters.push("draft:" + draft.to_string())
     }
     for key in ["base", "head"] {
       if args.value(key) is Some(value) {
@@ -165,7 +257,7 @@ async fn Context::ticket_list(self : Context, kind : @ops.Ticket) -> Unit {
     base?=args.value("base"),
     head?=args.value("head"),
     filters~,
-    draft=args.flag("draft"),
+    draft?=args.flag_value("draft"),
   )
   let out = self.ticket_rows(kind, rows)
   self.show(Json::array(out), row => ticket_row(row, kind))
@@ -177,27 +269,12 @@ async fn Context::ticket_rows(
   kind : @ops.Ticket,
   rows : Array[Json],
 ) -> Array[Json] {
-  let out = []
+  let out = rows.map(ticket_fields)
   let keys = self.args.csv("json")
-  let need_refs = keys.is_empty() ||
-    keys.any(key => {
-      key.has_prefix("head") || key.has_prefix("base") || key == "mergedAt"
-    })
-  for row in rows {
-    let item = if kind == Pull && need_refs && row is { "pull_request": _, .. } {
-      kind.view(
-        self.client,
-        self.repository(),
-        @cli.positive(@ops.text(row, "number"), "number"),
-      )
-    } else {
-      row
-    }
-    let data = ticket_fields(item)
-    if keys.contains("comments") {
-      self.comments(data, @cli.positive(@ops.text(item, "number"), "number"))
-    }
-    out.push(data)
+  if kind == Pull &&
+    keys.is_empty() &&
+    rows.any(row => row is { "pull_request": _, .. }) {
+    keys.append(["headRefName", "isCrossRepository", "headRepositoryOwner"])
   }
   kind.enrich(self.client, self.repository(), keys, out)
   out
@@ -235,29 +312,83 @@ async fn Context::ticket_view(
   }
   let data = ticket_fields(raw)
   let keys = self.args.csv("json")
-  kind.enrich(self.client, repo, keys, [data])
-  if self.args.flag("comments") || keys.contains("comments") {
-    self.comments(data, number)
+  if self.args.flag("comments") && !keys.contains("comments") {
+    keys.push("comments")
+  }
+  if self.args.value("json") is None && kind == Pull {
+    keys.append([
+      "reviews", "reviewRequests", "autoMergeRequest", "additions", "deletions",
+      "projectItems",
+    ])
+  }
+  kind.enrich(self.client, repo, keys, [data]) catch {
+    Failure(msg) if self.args.value("json") is None &&
+      msg.to_lower().contains("project") =>
+      kind.enrich(self.client, repo, keys.filter(k => k != "projectItems"), [
+        data,
+      ])
+    e => raise e
   }
   self.show(data, row => ticket_view(row, kind))
 }
 
 ///|
-async fn Context::comments(self : Context, data : Json, number : Int32) -> Unit {
+async fn Context::edit_tickets(self : Context, kind : @ops.Ticket) -> Unit {
+  let args = self.args
   let repo = self.repository()
-  if data is Object(obj) {
-    let comments = @ops.collect(
-      self.client,
-      @http.Request::get("repos/\{repo.slug()}/issues/\{number}/comments"),
-      @int.MAX_VALUE,
-    )
-    obj["comments"] = Json::array(
-      comments.map(fn(row) {
-        let fields = common_fields(row)
-        fields["author"] = @ops.field(row, "user")
-        Json::object(fields)
-      }),
-    )
+  let numbers = if kind == Issue {
+    args
+    .values("number")
+    .map(raw => {
+      @cli.positive(
+        raw.strip_prefix("#").unwrap_or(raw[:]).to_owned(),
+        "number",
+      )
+    })
+  } else {
+    [self.number(kind)]
+  }
+  let original = if args.value("attach") is Some(_) &&
+    args.value("body") is None &&
+    args.value("body-file") is None {
+    @ops.text(kind.view(self.client, repo, numbers[0]), "body")
+  } else {
+    ""
+  }
+  let fields = self.content(original~)
+  if args.flag("remove-type") {
+    fields["type"] = Json::null()
+  } else if args.value("type") is Some(name) {
+    fields["type"] = Json::string(name)
+  }
+  if args.value("base") is Some(base) {
+    fields["base"] = Json::string(base)
+  }
+  let changes = self.metadata(edit=true)
+  guard !fields.is_empty() || !changes.is_empty() else {
+    raise Failure("no changes requested")
+  }
+  let failed = []
+  for n in numbers {
+    let url = try {
+      let url = if !fields.is_empty() {
+        kind.edit(self.client, repo, n, fields)
+      } else {
+        @ops.url(kind.view(self.client, repo, n))
+      }
+      self.apply_metadata(n, changes, url)
+      url
+    } catch {
+      Failure(msg) if numbers.length() > 1 => {
+        failed.push("#\{n}: \{msg}")
+        continue
+      }
+      e => raise e
+    }
+    self.app.io.print(url + "\n")
+  }
+  if !failed.is_empty() {
+    raise Failure("could not edit " + failed.join("\n"))
   }
 }
 
@@ -272,6 +403,7 @@ async fn Context::tickets(
   match action {
     "list" => return self.ticket_list(kind)
     "create" => return self.create_ticket(kind)
+    "edit" => return self.edit_tickets(kind)
     _ => ()
   }
   let n = self.number(kind)
@@ -418,33 +550,6 @@ async fn Context::tickets(
         unlock=action == "unlock",
         reason?=args.value("reason"),
       )
-    "edit" => {
-      let original = if args.value("attach") is Some(_) &&
-        args.value("body") is None &&
-        args.value("body-file") is None {
-        @ops.text(kind.view(self.client, repo, n), "body")
-      } else {
-        ""
-      }
-      let fields = self.content(original~)
-      if args.flag("remove-type") {
-        fields["type"] = Json::null()
-      } else if args.value("type") is Some(name) {
-        fields["type"] = Json::string(name)
-      }
-      if args.value("base") is Some(base) {
-        fields["base"] = Json::string(base)
-      }
-      let changes = self.metadata(edit=true)
-      let url = if !fields.is_empty() {
-        kind.edit(self.client, repo, n, fields)
-      } else {
-        guard !changes.is_empty() else { raise Failure("no changes requested") }
-        @ops.url(kind.view(self.client, repo, n))
-      }
-      self.apply_metadata(n, changes, url)
-      self.app.io.print(url + "\n")
-    }
     "close" | "reopen" => {
       let state = if action == "close" { "closed" } else { "open" }
       let fields = { "state": Json::string(state) }

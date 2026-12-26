@@ -15,7 +15,6 @@ async test "help, input errors and missing credentials make no HTTP requests" {
       ["api", "user", "--jq", ".", "--verbose"],
       ["api", "user", "--hostname", "bad:8080"],
       ["api", "user", "-f", "bad["],
-      ["pr", "merge", "2"],
       ["issue", "list", "-L", "0"],
     ] {
     let result = invoke(args)

@@ -60,7 +60,7 @@ pub async fn update_release(
   tag : String,
   fields : Map[String, Json],
   create~ : Bool,
-) -> String {
+) -> Json {
   let base = "repos/\{repo.slug()}/releases"
   let req = if create {
     fields["tag_name"] = Json::string(tag)
@@ -71,5 +71,5 @@ pub async fn update_release(
     guard id =~ re"^[0-9]+$" else { raise Failure("missing release ID") }
     @http.Request::patch(base + "/" + id)
   }
-  url(client.request(req.body_json(Json::object(fields))))
+  client.request(req.body_json(Json::object(fields)))
 }

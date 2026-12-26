@@ -46,6 +46,7 @@ async fn invoke(
   browser? : Array[String],
   programs? : Array[Array[String]],
   git? : Array[Array[String]],
+  on_git? : async (Array[String]) -> String,
 ) -> ResultCapture {
   let backend = @testing.BackendStub::new()
   for reply in replies {
@@ -100,6 +101,14 @@ async fn invoke(
         } else {
           fail("unexpected browser request")
         }
+      },
+      write_stream: (path, clobber, produce) => {
+        guard files is Some(store) && (clobber || !store.contains(path)) else {
+          raise Failure("cannot write file")
+        }
+        let buffer = @buffer.Buffer()
+        produce(chunk => buffer.write_bytesview(chunk))
+        store[path] = buffer.to_bytes()
       },
       write: (path, content, _) => {
         if files is Some(output) {
@@ -180,6 +189,9 @@ async fn invoke(
         )
       },
       git: args => {
+        if on_git is Some(run) {
+          return run(args)
+        }
         if git is Some(calls) {
           calls.push(args)
           ""

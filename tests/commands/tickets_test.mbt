@@ -25,9 +25,50 @@ async test "issue limit excludes pull requests and continues to second page" {
 }
 
 ///|
+async test "bulk issue edits validate the entire target list and report partial failures" {
+  let args = argv(
+    "issue edit 7 https://github.com/acme/widgets/issues/8 9 --body-file -",
+  )
+  let result = invoke(args, input=b"multi", replies=[
+    ok({ "html_url": "https://github.com/acme/widgets/issues/7" }),
+    @testing.Canned::bytes(403, body=b"{\"message\":\"denied\"}"),
+    ok({ "html_url": "https://github.com/acme/widgets/issues/9" }),
+  ])
+  assert_eq(result.code, 1, msg=result.stderr)
+  assert_eq(result.requests.length(), 3, msg=result.stderr)
+  for i, req in result.requests {
+    assert_true(req.request.url.has_suffix("/acme/widgets/issues/\{7+i}"))
+    assert_eq(result.body(i), { "body": "multi" })
+  }
+  assert_true(result.stderr.contains("#8"))
+  assert_true(result.text().contains("/issues/9"))
+  let urls = invoke(
+    argv(
+      "issue edit https://github.com/acme/widgets/issues/7 https://github.com/acme/widgets/issues/8 --title Batch",
+    ),
+    replies=[ok({ "html_url": "seven" }), ok({ "html_url": "eight" })],
+  )
+  assert_eq(urls.code, 0, msg=urls.stderr)
+  assert_eq(urls.text(), "seven\neight\n")
+  assert_eq(urls.body(0), { "title": "Batch" })
+  assert_eq(urls.body(1), urls.body(0))
+  for
+    bad in [
+      "7 0", "https://github.com/a/b/issues/1 https://github.com/a/c/issues/1", "-R acme/widgets 7 https://github.com/other/widgets/issues/8",
+    ] {
+    let r = invoke(argv("issue edit " + bad + " --title T"))
+    assert_eq(r.code, 1)
+    assert_true(r.requests.is_empty())
+  }
+}
+
+///|
 async test "PR creation and comments use different endpoints" {
   let r = invoke(
-    ["pr", "create", "--draft", "-t", "T", "-F", "-", "--base", "main"],
+    [
+      "pr", "create", "--draft", "-t", "T", "-F", "-", "--base", "main", "--head",
+      "fix/docs",
+    ],
     input=b"details",
     replies=[ok({ "html_url": "https://github.com/acme/widgets/pull/1" })],
   )
@@ -58,14 +99,59 @@ async test "PR creation and comments use different endpoints" {
 }
 
 ///|
+const HEAD_OID = "0123456789abcdef0123456789abcdef01234567"
+
+///|
+fn merge_policy(queue : Bool) -> @testing.Canned {
+  graph({
+    "repository": {
+      "pullRequest": {
+        "id": "pr",
+        "state": "OPEN",
+        "headRefOid": Json::string(HEAD_OID),
+        "isMergeQueueEnabled": Json::boolean(queue),
+        "isInMergeQueue": false,
+        "mergeStateStatus": "BLOCKED",
+      },
+    },
+  })
+}
+
+///|
+async test "only a merge queue permits omitting the strategy without prompting" {
+  let blocked = invoke(argv("pr merge 7"), replies=[merge_policy(false)])
+  assert_eq(blocked.code, 1)
+  assert_eq(blocked.requests.length(), 1)
+  let r = invoke(argv("pr merge 7"), replies=[
+    merge_policy(true),
+    graph({ "result": { "pullRequest": { "id": "pr" } } }),
+  ])
+  assert_eq(r.code, 0, msg=r.stderr)
+  assert_true(r.body(1).stringify().contains("enablePullRequestAutoMerge"))
+  assert_true(
+    r.body(1) is { "variables": { "input": input, .. }, .. } &&
+    input ==
+    { "pullRequestId": "pr", "expectedHeadOid": Json::string(HEAD_OID) },
+  )
+  for
+    line in ["pr merge 7 --delete-branch", "pr merge 7 --match-head-commit abc"] {
+    let denied = invoke(argv(line), replies=[merge_policy(true)])
+    assert_eq(denied.code, 1)
+    assert_eq(denied.requests.length(), 1)
+  }
+}
+
+///|
 async test "PR merge verifies the server receipt and forwards the expected commit" {
   let r = invoke(
-    ["pr", "merge", "33", "--match-head-commit", "abc", "--squash"],
-    replies=[ok({ "merged": false })],
+    ["pr", "merge", "33", "--match-head-commit", HEAD_OID, "--squash"],
+    replies=[merge_policy(false), ok({ "merged": false })],
   )
   assert_eq(r.code, 1)
-  assert_true(r.body(0) == { "sha": "abc", "merge_method": "squash" })
-  assert_eq(r.requests[0].request.meth.to_string(), "PUT")
+  assert_true(
+    r.body(1) == { "sha": Json::string(HEAD_OID), "merge_method": "squash" },
+  )
+  assert_eq(r.requests[1].request.meth.to_string(), "PUT")
 }
 
 ///|
@@ -87,6 +173,80 @@ async test "pull list displays the fork owner and creation time while JSON retai
   assert_eq(r.text(), "4\tdocs\tauthor:draft\tOPEN\t2026-10-10T10:11:12Z\n")
   let data = invoke(["pr", "list", "--json", "headRefName"], replies=[ok([row])])
   assert_true(@json.parse(data.text()) == [{ "headRefName": "draft" }])
+}
+
+///|
+async test "comment IDs, reaction counts and commit authors survive nested projection and pagination" {
+  let row = ok({ "number": 1, "title": "fix" })
+  let details = graph({
+    "repository": {
+      "pullRequest": {
+        "mergedBy": { "id": "U", "login": "alice", "name": null },
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "authors": {
+                  "nodes": [
+                    {
+                      "name": "Alice",
+                      "email": "a@example.org",
+                      "user": { "id": "U", "login": "alice" },
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_1",
+              "minimizedReason": null,
+              "reactionGroups": [
+                { "users": { "totalCount": 0 } },
+                { "content": "HEART", "users": { "totalCount": 1 } },
+              ],
+            },
+          ],
+          "pageInfo": { "endCursor": "next", "hasNextPage": true },
+        },
+      },
+    },
+  })
+  let more = graph({
+    "repository": {
+      "ticket": {
+        "comments": {
+          "nodes": [{ "id": "IC_2" }],
+          "pageInfo": { "hasNextPage": false },
+        },
+      },
+    },
+  })
+  let r = invoke(argv("pr view 1 --json comments,commits,mergedBy"), replies=[
+    row, details, more,
+  ])
+  assert_eq(r.code, 0, msg=r.stderr)
+  assert_true(r.body(2) is { "variables": { "after": "next", .. }, .. })
+  assert_true(
+    @json.parse(r.text())
+    is {
+      "comments": [
+        {
+          "id": "IC_1",
+          "minimizedReason": "",
+          "reactionGroups": [{ "content": "HEART", .. }],
+          ..
+        },
+        { "id": "IC_2", .. },
+      ],
+      "commits": [{ "authors": [{ "id": "U", "login": "alice", .. }], .. }],
+      "mergedBy": { "id": "U", "name": "", "is_bot": false, .. },
+      ..
+    },
+  )
 }
 
 ///|

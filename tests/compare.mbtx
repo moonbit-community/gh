@@ -318,16 +318,29 @@ const READ_ONLY =
   #|issue list -L 3 --json number,title
   #|issue view 1 --json number,title,state,url
   #|pr list -L 3 --json number,title,author
+  #|pr list -L 10 --draft=false --json number,isDraft
+  #|pr list -s all -L 5 -R moonbit-community/gh --search is:merged
+  #|pr view 10 -R moonbit-community/gh
+  #|pr view 10 -R moonbit-community/gh --json comments,commits,mergedBy,reviews
+  #|pr view 10 -R moonbit-community/gh --json comments --jq .comments[0].id
+  #|pr checks 10 -R moonbit-community/gh --json name,bucket,state,workflow
+  #|pr checks 10 -R moonbit-community/gh --required
   #|pr view 15408 --json number,title,state,author,headRefName
   #|pr diff 15408 --name-only
   #|run list -L 3 --json databaseId,workflowName,status
   #|run view 50786664410 --json databaseId,status,conclusion
+  #|run view 51310272128 -R moonbit-community/gh --json conclusion --exit-status
+  #|run view 51497806868 -R moonbit-community/gh --json jobs
+  #|run view 51497806868 -R moonbit-community/gh --json jobs --jq .jobs[0].steps[0].startedAt
   #|workflow list -L 5 --json id,name,state
   #|workflow view 354871894 --yaml
   #|release list -L 3 --json tagName,isDraft,isPrerelease
   #|release view v2.102.0 --json tagName,url
+  #|release view v2.102.0 --json assets --jq .assets[0].id
   #|repo list cli -L 3 --json nameWithOwner
   #|repo view cli/cli --json nameWithOwner,defaultBranchRef
+  #|repo view moonbit-community/gh --json watchers --jq .watchers.totalCount
+  #|repo view moonbit-community/gh --json description,owner,licenseInfo,repositoryTopics,issues,pullRequests,watchers,languages
   #|repo license list
   #|repo gitignore list
   #|repo gitignore view Go
@@ -738,7 +751,9 @@ async fn main {
       let args = line.split(" ").map(s => s.to_owned()).collect()
       let a = observe(true, args)
       let b = observe(false, args)
-      let expected = if line == "search commits --repo cli/cli -L 2 --json sha" {
+      let expected = if line
+        is ("search commits --repo cli/cli -L 2 --json sha"
+        | "pr checks 10 -R moonbit-community/gh --required") {
         1
       } else {
         0

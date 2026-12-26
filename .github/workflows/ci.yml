@@ -44,6 +44,7 @@ jobs:
           echo "bb766f710eef8ede859c18578c72c327597cd4c8a85b06001b1f3843c6019386  $archive" | sha256sum --check
           tar -xzf "$archive" gh_2.102.0_linux_amd64/bin/gh
           cd "$GITHUB_WORKSPACE"
+          moon test tests/commands/reference_test.mbt tests/commands/codespace_test.mbt internal/github/relay --deny-warn
           moonx tests/upstream.mbtx --generate
           moon fmt internal/cli
           git diff --exit-code -- internal/cli

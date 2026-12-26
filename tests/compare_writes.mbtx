@@ -263,6 +263,18 @@ async fn main {
         } else {
           ignore(step("issue pin" + arg))
           ignore(step("issue unpin" + arg))
+          let first = number
+          let second_url = step("issue create -t Second -b Body")
+          let second = number
+          let batch = run(upstream, [
+            "issue", "edit", first, second, "--title", "Batch",
+          ])
+          assert_eq(batch.0, 0, msg=batch.2)
+          assert_true(batch.1.contains(url) && batch.1.contains(second_url))
+          confirm(path, ".title", "Batch")
+          confirm("/issues/" + second, ".title", "Batch")
+          ignore(step("issue delete " + second + " --yes"))
+          number = first
         }
         ignore(step(noun + " lock" + arg))
         confirm(path, ".locked", "true")
@@ -289,9 +301,15 @@ async fn main {
           step(
             "release create " +
             tag +
-            " --title First --notes Initial --target main",
+            " asset.txt#initial --title First --notes Initial --target main",
           ),
         )
+        confirm(
+          "/releases/tags/" + tag,
+          "[.draft, .assets[0].label] | @csv",
+          "false,\"initial\"",
+        )
+        ignore(step("release delete-asset " + tag + " asset.txt --yes"))
         ignore(step("release edit " + tag + " --title Edited --notes Revised"))
         ignore(step("release upload " + tag + " asset.txt"))
         confirm(

@@ -38,6 +38,8 @@ pub async fn write_cache(String, String) -> Unit
 
 pub async fn write_config(String, String) -> Unit
 
+pub async fn write_stream(String, Bool, async (async (Bytes) -> Unit) -> Unit) -> Unit
+
 // Errors
 
 // Types and methods
