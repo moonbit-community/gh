@@ -3,7 +3,6 @@
 /// the working tree belong to real, disposable local Git repositories.
 async test "sync and PR checkout preserve work and set tracking on a new branch" {
   let root = @fs.realpath(@fs.tmpdir(prefix="gh-branches"))
-  defer @fs.remove(root, recursive=true)
   let env = {
     "GIT_CONFIG_NOSYSTEM": "1",
     "GIT_ALLOW_PROTOCOL": "file",
@@ -16,6 +15,23 @@ async test "sync and PR checkout preserve work and set tracking on a new branch"
       env[key] = s
     }
   }
+  defer @async.protect_from_cancel(() => {
+    // Git marks its objects read-only. Windows refuses to unlink them and
+    // @fs.chmod is unavailable there. Limit attrib to this test's temp tree.
+    if @async.platform is Windows {
+      ignore(
+        @process.run(
+          "attrib.exe",
+          ["-R", "*", "/S", "/L"],
+          cwd=root,
+          inherit_env=false,
+          extra_env=env,
+          stdin=Empty,
+        ),
+      )
+    }
+    @fs.remove(root, recursive=true)
+  })
   async fn git(args : Array[String]) -> String {
     let r = @process.run(
       "git",
