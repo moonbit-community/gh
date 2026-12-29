@@ -1,5 +1,5 @@
 ///|
-async fn main {
+fn main {
   let backend = @mttp.backend()
   defer backend.close()
   let app : @application.Application = {

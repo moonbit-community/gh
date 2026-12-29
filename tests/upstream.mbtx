@@ -213,7 +213,7 @@ fn catalog(pages : Array[Page]) -> String {
 }
 
 ///|
-async fn main {
+fn main {
   let generate = @env.args() is [_, "--generate"]
   guard generate || @env.args().length() == 1 else {
     fail("usage: moonx tests/upstream.mbtx [--generate]")
