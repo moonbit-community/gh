@@ -13,7 +13,7 @@ import {
 /// Opt in with a private scratch repository owned by the authenticated user.
 /// Writes are confined to this repository. The test deliberately leaves its
 /// branches and merged PRs for inspection. Delete the scratch repo afterwards.
-async fn main {
+fn main {
   let wasm = @fs.realpath("_build/wasm/release/build/gh.wasm")
   let original = @env.get_env_var("GH_REFERENCE").unwrap()
   let repo = @env.get_env_var("GH_WRITE_REPO").unwrap_or_error(

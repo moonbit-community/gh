@@ -8,7 +8,7 @@ import {
 ----
 
 ///|
-async fn main {
+fn main {
   let wasm = @fs.realpath("_build/wasm/release/build/gh.wasm")
   let work = @fs.realpath(@fs.tmpdir(prefix="moon-gh"))
   defer @fs.remove(work, recursive=true)

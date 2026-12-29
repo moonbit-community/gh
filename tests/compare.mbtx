@@ -386,7 +386,7 @@ fn equivalent(line : String, a : String, b : String) -> Bool {
 }
 
 ///|
-async fn main {
+fn main {
   let wasm = @fs.realpath("_build/wasm/release/build/gh.wasm")
   let reference = @fs.realpath(
     @env.get_env_var("GH_REFERENCE").unwrap_or_error(
